@@ -8,9 +8,9 @@ common defaults
   build-depends: base ^>=4.18, optparse-applicative
   ghc-options: -Wall
   hs-source-dirs: src
-  other-modules: Auditor
+  other-modules: Auditor, Auditor.Config
   build-depends: beam-core, beam-sqlite, sqlite-simple, json-fleece-core,
-                 json-fleece-aeson, bytestring
+                 json-fleece-aeson, bytestring, aeson, directory, filepath, time, containers
 
 executable auditor
   import: defaults
@@ -22,4 +22,3 @@ test-suite smoke
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Main.hs
-  build-depends: aeson

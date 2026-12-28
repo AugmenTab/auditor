@@ -6,8 +6,8 @@ The first release will scan local repositories and export a SQLite snapshot and 
 
 ## Native Linux installation
 
-This bootstrap accepts `auditor scan` and `auditor export` and validates their
-syntax. Each runs a synthetic in-memory backend check and prints a status
+`auditor scan` and `auditor export` validate a local JSON configuration.
+After validation each preview runs a synthetic in-memory backend check and prints a status
 message. Neither reads repositories nor writes archives or export files. See
 the [product requirements](docs/Auditor-PRD.md) for the planned release.
 
@@ -34,6 +34,58 @@ require a newer SQLite header. In Cabal's user config
 (`cabal path` shows its location, `cabal user-config init` creates it on a
 fresh install), use `url: https://hackage.haskell.org/` under the Hackage
 repository and leave secure index verification enabled.
+
+## Configuration
+
+Try the synthetic [examples/auditor.json](examples/auditor.json) after building.
+The sample needs no real clones or ledger.
+
+```sh
+cabal run auditor -- scan --config examples/auditor.json
+cabal run auditor -- export --config examples/auditor.json
+```
+
+Both commands look for `auditor.json` in the invocation directory. Pass
+`--config FILE` after the subcommand to use only that file. Relative config
+filenames start in the invocation directory. Inside the file, relative `ledger`
+and clone `paths` start in the config file's directory. Absolute paths stay
+rooted at `/`. Auditor collapses `.` and `..` lexically without following
+symlinks. Use local Linux paths and avoid URLs, SSH addresses and network
+shares. Missing clones are allowed.
+
+Keep personal configuration, ledgers and exports outside public repositories.
+For example, copy the sample to a private directory, restrict the file to your
+user with `chmod 600 auditor.json`, and run `auditor scan` or `auditor export`
+from there. Only the root `auditor.json` is ignored by this project.
+
+The top-level JSON object uses these fields. Omit optional settings to use
+their defaults. Strings must be nonblank.
+
+- `ledger` is the local SQLite filename. `sources` is a required array. Give
+  each source a unique stable string `id` and a nonempty array of clone
+  `paths`. List duplicate clones as aliases under one ID. Keep that ID when
+  moving a clone. Two IDs cannot own the same normalized path.
+- Supply at least one entry across the `names` and `emails` arrays. These are
+  exact Git author aliases, preserving case and whitespace. Use simple email
+  addresses such as `casey@example.test`. `coAuthors` defaults to `false`.
+  Set it to `true` to request matching the same aliases in standard parsed
+  co-author trailers. The previews only validate settings.
+- `exclusions` replaces the entire default array. Each entry matches a whole
+  file or directory component anywhere in a path. For example, `["scratch"]`
+  excludes `src/scratch/x` and allows `vendor/x`. Use `[]` to disable all
+  exclusions. Defaults are `generated`, `build`, `dist`, `dist-newstyle`,
+  `target`, `vendor`, `node_modules`, `package-lock.json`, `yarn.lock`,
+  `pnpm-lock.yaml`, `Cargo.lock` and `poetry.lock`.
+- `languages` defaults to `[]`. Each object pairs an exact repository-relative
+  `path` (slash-separated, without `.` or `..` components) with a `language`
+  label. This takes precedence over later detection for that file only.
+  Conflicting labels for one file fail validation.
+- Each source may declare a self-reported `default` mode of `independent` or
+  `ai-assisted` and a `ranges` array. Each range gives `from` and `to` UTC
+  calendar dates (`YYYY-MM-DD`, both inclusive) and a `mode` using the same
+  choices. A matching range wins over the default. Overlapping ranges within
+  a source must agree. Without either declaration activity stays unassigned.
+  These labels record the user's assessment and provide no forensic evidence.
 
 ## Build and verify
 

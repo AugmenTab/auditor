@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+bin=/work/dist/auditor
+mkdir -p /tmp/cli/other /tmp/cli/tools
+cd /tmp/cli
+printf '#!/bin/sh\ntouch /tmp/cli/git-called\nexit 1\n' > tools/git
+chmod +x tools/git
+export PATH="$PWD/tools:$PATH"
+reject() {
+  local pattern=$1
+  shift
+  if "$bin" "$@" >out 2>err; then echo "accepted invalid configuration ($pattern)" >&2; exit 1; fi
+  grep -Eiq "$pattern" err || { cat err >&2; exit 1; }
+  if grep -Fq 'Private Person' err; then echo 'identity leaked' >&2; exit 1; fi
+  test ! -e git-called
+}
+reject 'config|auditor.json' scan
+printf '{' > auditor.json
+reject 'config|json|parse' scan
+for cmd in scan export; do
+  "$bin" "$cmd" --config /work/examples/auditor.json
+  reject 'config|missing' "$cmd" --config missing.json
+done
+base='{"ledger":"ledger.db","names":["Private Person"],"sources":[{"id":"one","paths":["clone"]}]}'
+printf '%s' "$base" > auditor.json
+"$bin" scan
+"$bin" export
+(cd other && "$bin" scan --config ../auditor.json)
+test ! -e ledger.db && test ! -e other/ledger.db || exit 1
+test ! -e git-called
+bad() {
+  local pattern=$1 json=$2
+  printf '%s' "$json" > invalid.json
+  reject "$pattern" scan --config invalid.json
+  if [[ -e ledger.db ]]; then cmp ledger.db reference; fi
+}
+bad 'ledger' "${base/ledger.db/ }"
+bad 'id|source' "${base/one/ }"
+bad 'path|source' "${base/clone/ }"
+bad 'local|path|remote' "${base/clone/https:\/\/example.test\/repo}"
+bad 'name|identit' "${base/Private Person/ }"
+bad 'name|email|identit' '{"ledger":"ledger.db","sources":[{"id":"one","paths":["clone"]}]}'
+bad 'email' '{"ledger":"ledger.db","emails":["broken"],"sources":[{"id":"one","paths":["clone"]}]}'
+test ! -e ledger.db
+printf 'original ledger' >reference
+cp reference ledger.db
+prefix='{"ledger":"ledger.db","names":["Private Person"],"sources":[{"id":"one","paths":["clone"]'
+bad 'duplicate|source|id' "$prefix"'},{"id":"one","paths":["elsewhere"]}]}'
+bad 'path|ambiguous|source|clone' "$prefix"'},{"id":"two","paths":["./clone"]}]}'
+bad 'coauthors|boolean|bool' "$prefix"'}],"coAuthors":"yes"}'
+bad 'exclusion' "$prefix"'}],"exclusions":[""]}'
+bad 'language|path' "$prefix"'}],"languages":[{"path":"x.m","language":" "}]}'
+bad 'language|conflict' "$prefix"'}],"languages":[{"path":"x.m","language":"Mercury"},{"path":"x.m","language":"Objective-C"}]}'
+bad 'default|mode' "$prefix"',"default":"delegated"}]}'
+ranges="$prefix"',"ranges":['
+bad 'date|range|from' "$ranges"'{"from":"2023-02-29","to":"2024-03-01","mode":"independent"}]}]}'
+bad 'date|range|from|before' "$ranges"'{"from":"2024-03-02","to":"2024-03-01","mode":"independent"}]}]}'
+bad 'overlap|conflict' "$ranges"'{"from":"2024-02-29","to":"2024-03-02","mode":"independent"},{"from":"2024-03-02","to":"2024-03-03","mode":"ai-assisted"}]}]}'
+reject 'overlap|conflict' export --config invalid.json
+cmp reference ledger.db
+test ! -e git-called

@@ -12,14 +12,16 @@ import Options.Applicative
 
 data Command = Scan | Export deriving (Eq, Show)
 
-options :: ParserInfo Command
-options = info (commands <**> helper) (fullDesc <> progDesc "Auditor command syntax preview")
+options :: ParserInfo (Command, FilePath)
+options = info (commands <**> helper) (fullDesc <> progDesc "Auditor configuration preview")
   where
     commands = hsubparser
-      ( subcommand "scan" Scan "Validate scan syntax"
-     <> subcommand "export" Export "Validate export syntax" )
+      ( subcommand "scan" Scan "Validate scan configuration"
+     <> subcommand "export" Export "Validate export configuration" )
     subcommand name cmd description =
-      command name (info (pure cmd <**> helper) (progDesc description))
+      command name (info ((,) cmd <$> configFile <**> helper) (progDesc description))
+    configFile = strOption (long "config" <> metavar "FILE" <> value "auditor.json"
+                         <> showDefault <> help "Read JSON configuration")
 
 -- Exercise the backend without creating an archive or touching user data.
 querySample :: IO [Int32]
