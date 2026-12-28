@@ -3,7 +3,9 @@ module Main (main) where
 
 import Auditor (Command(..), checkBackends, encodeSample, options, querySample)
 import Auditor.Config
-import Control.Exception (bracket)
+import qualified Auditor.Ledger as Ledger
+import qualified Database.SQLite.Simple as SQL
+import Control.Exception (bracket, try)
 import Control.Monad (unless)
 import Data.Aeson (Value, decode)
 import Data.List (isInfixOf)
@@ -46,6 +48,7 @@ main = do
   check "inclusive range" (mode (fromGregorian 2024 2 28) == Just AIAssisted &&
     mode (fromGregorian 2024 3 1) == Just AIAssisted && mode (fromGregorian 2024 3 2) == Just Independent)
   tmp <- getTemporaryDirectory
+  checkLedger tmp
   bracket (openTempFile tmp "settings.json") (removeFile . fst) $ \(file, handle) -> do
     hClose handle
     let fixture extra = writeFile file $ "{\"ledger\":\"unused\",\"names\":[\"Private\"]," ++
@@ -61,3 +64,22 @@ main = do
       Right _ -> False
   where
     load file = loadConfig file >>= either fail pure
+
+checkLedger :: FilePath -> IO ()
+checkLedger tmp = bracket (openTempFile tmp "ledger.sqlite") (removeFile . fst) $ \(file, handle) -> do
+  hClose handle
+  let activity = Ledger.Activity "demo" "abc" (fromGregorian 2024 3 1) [("Haskell",2,1)]
+      hit = ("WAI","direct")
+  Ledger.withLedger file Ledger.Scan $ \db -> do
+    Ledger.setScanStatus db "demo" "incomplete"
+    failed <- try (Ledger.recordCommit db (activity [("WAI","invalid")])) :: IO (Either SQL.SQLError ())
+    check "reject invalid evidence" (either ((== SQL.ErrorConstraint) . SQL.sqlError) (const False) failed)
+    check "failed standalone write rolled back" . not =<< Ledger.completed db "demo" "abc"
+    Ledger.recordCommit db (activity [hit,hit])
+    Ledger.setDeclaration db "demo" "abc" "ai-assisted"
+    Ledger.setDeclaration db "demo" "abc" "independent"
+    Ledger.setScanStatus db "demo" "complete"
+  Ledger.withLedger file Ledger.Export $ \db -> do
+    check "retry and collapse repeated hits" . (== [activity [hit]]) =<< Ledger.activities db
+    check "update declaration" . (== [("demo","abc","independent")]) =<< Ledger.declarations db
+    check "update scan status" . (== [("demo","complete")]) =<< Ledger.scanStatuses db
