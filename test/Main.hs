@@ -3,14 +3,16 @@ module Main (main) where
 
 import Auditor (Command(..), checkBackends, encodeSample, options, querySample)
 import Auditor.Config
+import Auditor.History (enumerateHistory)
+import System.Process (readProcess)
 import qualified Auditor.Ledger as Ledger
 import qualified Database.SQLite.Simple as SQL
 import Control.Exception (bracket, try)
 import Control.Monad (unless)
 import Data.Aeson (Value, decode)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, sort)
 import Data.Time (fromGregorian)
-import System.Directory (getCurrentDirectory, getTemporaryDirectory, removeFile, withCurrentDirectory)
+import System.Directory (getCurrentDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile, withCurrentDirectory)
 import System.FilePath ((</>))
 import System.IO (hClose, openTempFile)
 import Options.Applicative (defaultPrefs, execParserPure, getParseResult)
@@ -49,6 +51,7 @@ main = do
     mode (fromGregorian 2024 3 1) == Just AIAssisted && mode (fromGregorian 2024 3 2) == Just Independent)
   tmp <- getTemporaryDirectory
   checkLedger tmp
+  checkHistory tmp
   bracket (openTempFile tmp "settings.json") (removeFile . fst) $ \(file, handle) -> do
     hClose handle
     let fixture extra = writeFile file $ "{\"ledger\":\"unused\",\"names\":[\"Private\"]," ++
@@ -83,3 +86,42 @@ checkLedger tmp = bracket (openTempFile tmp "ledger.sqlite") (removeFile . fst) 
     check "retry and collapse repeated hits" . (== [activity [hit]]) =<< Ledger.activities db
     check "update declaration" . (== [("demo","abc","independent")]) =<< Ledger.declarations db
     check "update scan status" . (== [("demo","complete")]) =<< Ledger.scanStatuses db
+
+checkHistory :: FilePath -> IO ()
+checkHistory tmp = bracket (head . lines <$> readProcess "mktemp" ["-d",tmp </> "history.XXXXXXXX"] "")
+  removeDirectoryRecursive $ \dir -> withCurrentDirectory dir $ do
+    [root, direct, trailer] <- lines <$> readProcess "bash" ["-eu", "-c", fixture] ""
+    Ledger.withLedger "ledger.sqlite" Ledger.Scan $ \db -> do
+      let run identities enabled = do
+            writeFile "history.json" $ "{\"ledger\":\"ledger.sqlite\"," ++ identities ++ "," ++
+              "\"sources\":[{\"id\":\"repo\",\"paths\":[\"clone\"]}],\"coAuthors\":" ++ enabled ++ "}"
+            config <- loadConfig "history.json" >>= either fail pure
+            (rows, missing) <- enumerateHistory config db
+            pure (sort [token | (_,token,_) <- rows], missing)
+          emails = "\"emails\":[\"me@example.org\"]"
+      check "ignore graft and malformed messages for direct authors" . (== (sort [root,direct], [])) =<< run emails "false"
+      check "retain valid trailers and retry unreadable messages" . (== (sort [root,direct,trailer], ["repo"])) =<< run emails "true"
+      check "name-only trailers require valid addresses" . (== ([trailer], ["repo"])) =<<
+        run "\"names\":[\"Me\"]" "true"
+  where
+    -- hash-object preserves invalid bytes that commit-tree might re-encode.
+    fixture = unlines
+      [ "git init -q clone && cd clone"
+      , "git config trailer.separators ="
+      , "tree=$(git mktree </dev/null)"
+      , "commit() {"
+      , "  { echo tree $tree; if [[ -n $1 ]]; then echo parent $1; fi; if [[ -n ${4:-} ]]; then echo parent $4; fi"
+      , "    echo \"author Author <$2@example.org> 1700000000 +0000\""
+      , "    echo 'committer Builder <b@example.org> 1700000000 +0000'"
+      , "    printf '\\n%b\\n' \"$3\"; } | git hash-object -w -t commit --stdin"
+      , "}"
+      , "root=$(commit '' me root)"
+      , "direct=$(commit $root me '\\xff')"
+      , "other=$(commit $root other '\\xff')"
+      , "bad=$(commit $other other 'subject\\n\\nCo-authored-by: Me <me@.>')"
+      , "bad=$(commit $bad other 'subject\\n\\nCo-authored-by: Me <me@bad..example>')"
+      , "tip=$(commit $bad other 'subject\\n\\nReviewed-by : Someone\\n <someone@example.org>\\nCo-authored-by: Me <me@example.org>' $direct)"
+      , "git update-ref refs/heads/test $tip"
+      , "echo $tip >.git/info/grafts"
+      , "printf '%s\\n' $root $direct $tip"
+      ]

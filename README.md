@@ -122,3 +122,17 @@ compatible Linux machine without the Haskell libraries, build with
 `cabal build exe:auditor --disable-executable-dynamic` and locate it with
 `cabal list-bin exe:auditor --disable-executable-dynamic`. The target still
 needs the system libraries shown by `ldd` on that binary, including SQLite.
+
+## Local history coverage
+
+Auditor walks all parents of commits reachable from local branches
+(`refs/heads/*`) and remote-tracking branches (`refs/remotes/*`) at the
+configured paths. It never fetches. Remote-tracking refs reflect only the
+last local update. Tag-only and detached-HEAD-only commits are outside coverage.
+A shallow clone contributes its available history. Shallow, unavailable or
+unreadable repositories leave their logical source incomplete for retry.
+
+Each logical source counts a full commit ID once across branches and clone
+aliases, skipping its completed ledger entries. Days use the author's UTC
+instant. Merge traversal includes both sides, but history enumeration alone
+cannot isolate contributions made only during merge conflict resolution.
