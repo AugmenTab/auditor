@@ -2,9 +2,8 @@
 module Auditor.History (enumerateHistory) where
 
 import Auditor.Config
+import Auditor.Git (git, gitDirectory)
 import Auditor.Ledger (Ledger, completed)
-import Control.Concurrent (forkFinally, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (throwIO)
 import Control.Monad (filterM, forM)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlphaNum, isAscii, isSpace, toLower)
@@ -13,12 +12,7 @@ import qualified Data.Text as T
 import Data.Text.Encoding (decodeUtf8')
 import Data.Time (Day, utctDay)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
-import System.Directory (doesPathExist)
-import System.Environment (getEnv)
-import System.Exit (ExitCode(..))
-import System.FilePath ((</>))
 import System.IO.Error (tryIOError)
-import System.Process
 import Text.Read (readMaybe)
 
 type History = (Map.Map String Day, Bool)
@@ -37,36 +31,14 @@ repository config path = do
   result <- tryIOError $ do
     -- An explicit git directory also supports bare repositories and gitfiles,
     -- without searching an unavailable path's parents for a different repo.
-    worktree <- doesPathExist (path </> ".git")
-    let run = git (if worktree then path </> ".git" else path)
+    dir <- gitDirectory path
+    let run = git dir
     (ok, shallow) <- run ["rev-parse", "--is-shallow-repository"]
     let format = "%H%x00%at%x00%an%x00%ae%x00" ++ if coAuthors config then "%B" else ""
     (clean, bytes) <- run ["log", "--branches", "--remotes", "--no-show-signature",
                            "--no-notes", "--no-patch", "--encoding=UTF-8", "-z", "--format=" ++ format]
     pure (records config (not (ok && clean && shallow == "false\n")) bytes)
   pure (either (const (Map.empty, True)) id result)
-
--- Whitelist the environment so inherited Git overrides cannot redirect the
--- walk. Deny all transports even on Git versions predating GIT_NO_LAZY_FETCH.
-git :: FilePath -> [String] -> IO (Bool, B.ByteString)
-git dir args = do
-  path <- getEnv "PATH"
-  let command = proc "git" (["--no-replace-objects", "--git-dir=" ++ dir,
-        "-c", "core.hooksPath=/dev/null", "-c", "advice.graftFileDeprecated=false"] ++ args)
-      environment = [("PATH",path), ("GIT_CONFIG_NOSYSTEM","1"), ("HOME","/dev/null"),
-        ("GIT_GRAFT_FILE","/dev/null"), ("GIT_ALLOW_PROTOCOL",""), ("GIT_NO_LAZY_FETCH","1"),
-        ("GIT_OPTIONAL_LOCKS","0"), ("GIT_TERMINAL_PROMPT","0")]
-  withCreateProcess command { env = Just environment, std_out = CreatePipe, std_err = CreatePipe } $
-    \_ stdoutPipe stderrPipe process -> do
-      Just output <- pure stdoutPipe
-      Just errors <- pure stderrPipe
-      -- Git may only warn about a broken ref. Drain both pipes concurrently.
-      warnings <- newEmptyMVar
-      _ <- forkFinally (B.hGetContents errors) (putMVar warnings)
-      bytes <- B.hGetContents output
-      diagnostics <- takeMVar warnings >>= either throwIO pure
-      status <- waitForProcess process
-      pure (status == ExitSuccess && B.null diagnostics, bytes)
 
 -- Each tformat record ends in NUL (-z), including the final record. Only
 -- decode fields needed for attribution, after separating the raw bytes.

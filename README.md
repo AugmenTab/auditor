@@ -136,3 +136,8 @@ Each logical source counts a full commit ID once across branches and clone
 aliases, skipping its completed ledger entries. Days use the author's UTC
 instant. Merge traversal includes both sides, but history enumeration alone
 cannot isolate contributions made only during merge conflict resolution.
+
+Change extraction omits merge statistics to avoid counting changes from
+both parents again. This can miss edits made only during merge conflict
+resolution. Shallow or inaccessible history can leave changes incomplete
+until the missing objects are restored locally.

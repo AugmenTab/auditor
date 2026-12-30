@@ -2,6 +2,7 @@
 module Main (main) where
 
 import Auditor (Command(..), checkBackends, encodeSample, options, querySample)
+import Auditor.Changes (Change(..), extractChanges)
 import Auditor.Config
 import Auditor.History (enumerateHistory)
 import System.Process (readProcess)
@@ -12,7 +13,7 @@ import Control.Monad (unless)
 import Data.Aeson (Value, decode)
 import Data.List (isInfixOf, sort)
 import Data.Time (fromGregorian)
-import System.Directory (getCurrentDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile, withCurrentDirectory)
+import System.Directory (doesFileExist, renameFile, getCurrentDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile, withCurrentDirectory)
 import System.FilePath ((</>))
 import System.IO (hClose, openTempFile)
 import Options.Applicative (defaultPrefs, execParserPure, getParseResult)
@@ -35,9 +36,11 @@ main = do
   let args = ["export", "--config", "other.json"]
   check "config override" (getParseResult (execParserPure defaultPrefs options args)
                             == Just (Export, "other.json"))
-  root <- getCurrentDirectory
-  sample <- load "examples/auditor.json"
-  again <- withCurrentDirectory "examples" (load "auditor.json")
+  -- Container builds can mount the examples separately from the build tree.
+  local <- doesFileExist "examples/auditor.json"
+  root <- if local then getCurrentDirectory else pure "/work"
+  sample <- load (root </> "examples/auditor.json")
+  again <- withCurrentDirectory (root </> "examples") (load "auditor.json")
   let paths = map ((root </> "examples/repos") </>) ["main", "copy"]
   check "sample paths" (all (\c -> sourcePaths c == [("demo", paths)] &&
     ledgerPath c == root </> "examples/data/ledger.sqlite") [sample, again])
@@ -52,6 +55,7 @@ main = do
   tmp <- getTemporaryDirectory
   checkLedger tmp
   checkHistory tmp
+  checkChanges tmp
   bracket (openTempFile tmp "settings.json") (removeFile . fst) $ \(file, handle) -> do
     hClose handle
     let fixture extra = writeFile file $ "{\"ledger\":\"unused\",\"names\":[\"Private\"]," ++
@@ -125,3 +129,45 @@ checkHistory tmp = bracket (head . lines <$> readProcess "mktemp" ["-d",tmp </> 
       , "echo $tip >.git/info/grafts"
       , "printf '%s\\n' $root $direct $tip"
       ]
+
+checkChanges :: FilePath -> IO ()
+checkChanges tmp = bracket (head . lines <$> readProcess "mktemp" ["-d",tmp </> "changes.XXXXXXXX"] "")
+  removeDirectoryRecursive $ \dir -> withCurrentDirectory dir $ do
+    [root, blob, edit, attrs] <- lines <$> readProcess "bash" ["-eu", "-c", unlines
+      [ "git init -q"
+      , "echo '*.dat -diff' >.gitattributes"
+      , "echo ascii >binary.dat"
+      , "echo readable >plain"
+      , "git add . && git -c user.name=A -c user.email=a@example.org commit -qm root"
+      , "git rev-parse HEAD HEAD:binary.dat"
+      , "echo changed >binary.dat"
+      , "rm plain && ln -s link plain"
+      , "git -c user.name=A -c user.email=a@example.org commit -qam edit"
+      , "git rev-parse HEAD HEAD:.gitattributes"
+      , "echo '*.dat diff' >.gitattributes"
+      , "echo 'plain -diff' >.git/info/attributes"
+      , "git add .gitattributes"
+      ]] ""
+    let run = extractChanges "." root
+        object hash = ".git/objects" </> take 2 hash </> drop 2 hash
+    original <- run
+    check "use committed attributes, ignore checkout, index and local overrides" $ case original of
+      Right entries -> Change Nothing (Just "binary.dat") Nothing Nothing Nothing [] [] `elem` entries &&
+        Change Nothing (Just "plain") (Just (1,0)) Nothing (Just "readable\n") ["readable"] [] `elem` entries
+      _ -> False
+    edited <- extractChanges "." edit
+    check "historical attributes and file type change" $ case edited of
+      Right entries -> Change (Just "binary.dat") (Just "binary.dat") Nothing Nothing Nothing [] [] `elem` entries &&
+        Change (Just "plain") (Just "plain") (Just (1,1)) (Just "readable\n") (Just "link") ["link"] ["readable"] `elem` entries
+      _ -> False
+    let retry label hash action expected = do
+          renameFile (object hash) "saved"
+          missing <- action
+          check ("incomplete without " ++ label) $ case missing of
+            Left msg -> not (null msg)
+            _ -> False
+          renameFile "saved" (object hash)
+          check ("retry restored " ++ label) . (== expected) =<< action
+    retry "attribute-forced binary" blob run original
+    retry "old binary" blob (extractChanges "." edit) edited
+    retry "unchanged attributes" attrs (extractChanges "." edit) edited
