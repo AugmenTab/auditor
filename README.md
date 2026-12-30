@@ -57,15 +57,85 @@ require a newer SQLite header. In Cabal's user config
 fresh install), use `url: https://hackage.haskell.org/` under the Hackage
 repository and leave secure index verification enabled.
 
-## Configuration
+## Build and verify
 
-Try the synthetic [examples/auditor.json](examples/auditor.json) after building.
-The sample needs no real clones or ledger.
+Run from the project root. Initial resolution needs network access to Hackage
+and GitHub. `cabal.project` pins the Hackage index to 2026-12-28T22:47:25Z and
+selects exact Git commits for both Fleece packages, shrubbery and bounded-text.
+`cabal.project.freeze` records the resolved versions and flags for all components.
+Keep both files unchanged for reproducible builds. A clean can require fetching
+the pinned Git sources again. The smoke tests themselves use only synthetic data.
 
 ```sh
-cabal run auditor -- scan --config examples/auditor.json
-cabal run auditor -- export --config examples/auditor.json
+cabal update
+cabal build all
+cabal test all
+cabal run auditor -- --help
+cabal run auditor -- scan --help
+cabal run auditor -- export --help
 ```
+
+Install the portable build with Haskell libraries linked in. Use the same flag
+for building and locating the result. The default dynamic build needs the
+matching GHC and Cabal store.
+
+```sh
+cabal build exe:auditor --disable-executable-dynamic
+install -Dm755 "$(cabal list-bin exe:auditor --disable-executable-dynamic)" "$HOME/.local/bin/auditor"
+export PATH="$HOME/.local/bin:$PATH"
+ldd "$HOME/.local/bin/auditor"
+auditor --help
+```
+
+Alternatively, install the trusted release download `dist/auditor-linux` with
+`install -Dm755 dist/auditor-linux "$HOME/.local/bin/auditor"` and repeat the
+PATH, linkage and help checks. The tested Linux aarch64 build requires a
+compatible glibc loader and libraries, GMP and SQLite (`libc6 libgmp10 libsqlite3-0`
+on Debian), Git on PATH for scanning and the `sqlite3` CLI for manual checks.
+Expect no `libHS` or `not found` entries. No Docker service, network or AI
+model is needed for operation. Other architectures and fresh GHCup provisioning
+are unverified. See the [release review](docs/Release-Review.md).
+
+## Command reference
+
+- `auditor scan [--config FILE]` imports matching local history and applies mode declarations.
+- `auditor export [--config FILE]` writes both full-ledger outputs offline.
+- `auditor --help`, `auditor scan --help` and `auditor export --help` show usage.
+  Invalid arguments and failed operations return nonzero.
+
+## Configuration and synthetic walkthrough
+
+From the project root after installation, copy [examples/auditor.json](examples/auditor.json)
+into a fresh directory. Run in a clean shell with no Git identity overrides.
+
+```sh
+umask 077
+demo=$(mktemp -d)
+cp examples/auditor.json "$demo/auditor.json"
+cd "$demo"
+mkdir -p data repos/main
+git init -q -b main repos/main
+(
+  cd repos/main
+  git config user.name 'Casey Example'
+  git config user.email casey@example.test
+  printf 'x = 1\ny = 2\n' > sample.py
+  git add sample.py
+  git commit -qm root --date=2024-02-29T12:00:00Z
+  printf 'x = 1\n' > sample.py
+  git commit -qam deletion --date=2024-03-02T12:00:00Z
+)
+git clone -q repos/main repos/copy
+auditor scan --config auditor.json
+auditor scan
+git -C repos/main log --root --numstat --format= -- sample.py
+sqlite3 -readonly data/ledger.sqlite "SELECT sum(additions),sum(deletions) FROM language_counts WHERE language='Python';"
+auditor export
+```
+
+Expect `2|1` across both clones and scans. In `summary.json` check two Python
+days in 2024, one AI-assisted day inside the range and one independent deletion
+day outside it. Follow the recovery procedure above before using real data.
 
 Both commands look for `auditor.json` in the invocation directory. Pass
 `--config FILE` after the subcommand to use only that file. Relative config
@@ -116,42 +186,6 @@ the configuration and run `scan` again. Auditor applies the changes using
 stored UTC dates even when the source is unavailable. The scan still reports
 incomplete coverage until the source is accessible again.
 
-## Build and verify
-
-Run from the project root. Initial resolution needs network access to Hackage
-and GitHub. `cabal.project` pins the Hackage index to 2026-12-28T22:47:25Z and
-selects exact Git commits for both Fleece packages, shrubbery and bounded-text.
-`cabal.project.freeze` records the resolved versions and flags for all components.
-Keep both files unchanged for reproducible builds. A clean can require fetching
-the pinned Git sources again. The smoke tests themselves use only synthetic data.
-
-```sh
-cabal update
-cabal build all
-cabal test all
-cabal run auditor -- --help
-cabal run auditor -- scan --help
-cabal run auditor -- export --help
-```
-
-For a clean project rebuild and native installation, run the following with
-`$HOME/.local/bin` on your PATH. Cabal can reuse its global dependency store.
-
-```sh
-cabal clean
-cabal build all
-install -Dm755 "$(cabal list-bin exe:auditor)" "$HOME/.local/bin/auditor"
-auditor --help
-```
-
-The default build links dynamically to keep the executable small. Keep the
-selected GHC installation, Cabal dependency store and SQLite runtime in place.
-`cabal clean` removes project outputs safely. To move the executable to a
-compatible Linux machine without the Haskell libraries, build with
-`cabal build exe:auditor --disable-executable-dynamic` and locate it with
-`cabal list-bin exe:auditor --disable-executable-dynamic`. The target still
-needs the system libraries shown by `ldd` on that binary, including SQLite.
-
 ## Local history coverage
 
 Auditor walks all parents of commits reachable from local branches
@@ -180,3 +214,61 @@ commit can give it a new ID, so the same work may count again.
 The scan coordinator commits one result at a time. After interruption or
 incomplete coverage, restore missing paths and objects and rerun to retry
 unfinished reachable commits. Scans and exports require exclusive ledger access.
+
+Deduplication stops at the source boundary. Separate IDs for forks can count
+shared commits twice. Rebases and squashes may also create new IDs. There is
+no patch equivalence check. Matching a co-author credits the whole observed
+commit as shared activity without fractional splits or claims of exclusivity.
+Only include reviewed agent work when assigning assistance. Dates alone cannot
+establish assistance. There are no per-commit or mixed-line mode overrides.
+
+## How language counts work
+
+Git supplies textual line statistics for roots and ordinary changes. Auditor
+uses the historical new path and blob for additions and the old ones for
+deletions, including detected renames. Binary entries, excluded sides and
+unchanged renames contribute no lines. An exact language override wins on
+eligible paths. Otherwise `auditor-1` uses the bundled GitHub Linguist catalog
+(see `src/Auditor/Linguist/Catalog.hs` for the pinned revision).
+
+1. Look for a literal filename, falling back to the longest known suffix.
+2. Intersect available candidates with recognized interpreter hints from a
+   first-line shebang (including `#!/usr/bin/env python3` on a script without
+   an extension) and Emacs or Vim modelines in the first or last five lines.
+3. For ambiguous `.m`, look for declarations such as Mercury `:- module demo.`
+   or Objective-C `@interface Demo`. A leading `fn` declaration can identify
+   Rust for ambiguous `.rs`. These limited syntax checks mask comments and
+   quoted strings and can miss valid constructs.
+
+Only a unique compatible result earns a language. Missing hints, unresolved
+ambiguity or conflicts leave lines unclassified when no single answer remains.
+The scan reports unresolved volume. Successfully read uncertain files are
+complete. Missing required blobs need repair and retry. The ledger records
+method and rule version. Ordinary repeats skip completed commits even after
+rule or exclusion changes. There is no embedded-language splitting or full
+Linguist analysis.
+
+In the [JSON report](docs/summary-v1.md), a nonzero addition or deletion makes
+that UTC author date active for the language. Overall days count the union
+across sources and modes. A date can qualify in both modes. The span runs
+from first to last active day. Average days per year divides distinct days by
+inclusive calendar years, counting partial and intervening zero years. Empty
+groups have zero days and null span and average. Gaps may reflect incomplete
+coverage. Moves, generated code and refactoring can inflate churn. These
+measures cannot establish productivity, effort or years of experience.
+
+## Troubleshooting and privacy
+
+- For incomplete scans, check each configured alias, permissions, shallow
+  boundaries and local object availability. Git warnings can also fail reads.
+  Repair the local history separately and retry. An unavailable alias can
+  leave coverage incomplete even if other work succeeded.
+- For unexpected totals, check exact aliases, ref reachability, UTC dates,
+  exclusions and unresolved volume. Test changed rules with a separate empty
+  ledger while keeping the original safe.
+- For busy or blocked export, close competing tools and use a fresh writable
+  directory. Never remove live SQLite sidecars to clear a lock.
+- Use opaque source IDs and non-sensitive language labels (labels appear in
+  JSON). Protect config, diagnostics and backups from shared logs and public
+  repositories. Exclude sources whose terms prohibit keeping commit identifiers
+  or activity records. No private data is needed for project verification.
