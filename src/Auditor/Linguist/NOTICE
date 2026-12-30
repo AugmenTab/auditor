@@ -1,0 +1,32 @@
+GitHub Linguist (MIT)
+https://github.com/github-linguist/linguist/tree/ebda35ed17a8c60935e25f0a9845507b1417e479
+
+Generate Catalog.hs from lib/linguist/languages.yml at the above commit.
+Load with PyYAML safe_load, preserving order. For each language emit a
+Haskell tuple of its name and the filenames, extensions, aliases and
+interpreters lists in that order, using [] for absent keys. Quote strings
+as JSON with ensure_ascii=False. Copy the revision above to catalogRevision.
+Upstream LICENSE follows.
+
+Copyright (c) 2017 GitHub, Inc.
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation
+files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.

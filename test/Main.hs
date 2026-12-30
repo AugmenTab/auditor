@@ -3,6 +3,8 @@ module Main (main) where
 
 import Auditor (Command(..), checkBackends, encodeSample, options, querySample)
 import Auditor.Changes (Change(..), extractChanges)
+import Auditor.Language (classifyChanges, ruleVersion)
+import qualified Data.ByteString.Char8 as B
 import Auditor.Config
 import Auditor.History (enumerateHistory)
 import System.Process (readProcess)
@@ -49,6 +51,36 @@ main = do
   check "component exclusions" (excluded sample "src/vendor/a" && not (excluded sample "vendorized/a"))
   check "language precedence" (languageOverride sample "src/example.m" == Just "Mercury" &&
     languageOverride sample "other/example.m" == Nothing)
+  let mercury = ":-\tmodule sample.\n:- interface.\n"
+      objc = "@interface\tSample : NSObject\n@end\n"
+      comment body = "/*\n" <> body <> "*/\n"
+      language label path body lang method = do
+        let ls = B.lines body
+            change = Change Nothing (Just path) (Just (length ls,0)) Nothing (Just body) ls []
+        check label (classifyChanges sample [change] == Right [(lang,length ls,0,method,ruleVersion)])
+      syntaxCase label body lang = language label "sample.m" body (Just lang) "syntax"
+      unresolved label body = language label "sample.m" body Nothing "unclassified"
+  unresolved "comment alone" (comment objc)
+  unresolved "MATLAB block comment" ("%{\n" <> objc <> "%}\n")
+  unresolved "incidental ex suffix" "index: ft=python"
+  unresolved "conflicting modelines" "/* -*- python -*- -*- ruby -*- */"
+  unresolved "ambiguous extension" "value = 1;"
+  language "modeline and syntax disagree" "sample.m" ("/* vim: ft=objc */\n" <> mercury) Nothing "unclassified"
+  language "override ignores active syntax" "src/example.m" objc (Just "Mercury") "override"
+  syntaxCase "active Mercury" mercury "Mercury"
+  syntaxCase "active Objective-C" objc "Objective-C"
+  syntaxCase "commented Objective-C" (mercury <> comment objc) "Mercury"
+  syntaxCase "commented Mercury" (comment mercury <> objc) "Objective-C"
+  unresolved "conflicting tab-separated declarations" (mercury <> objc)
+  unresolved "inline block comment" "/* @interface Test */ value = 1;"
+  unresolved "line comments" "// @interface Test\n% :- module test."
+  unresolved "quoted delimiter" "s = \"/*\"; /*\n@interface Test\n*/"
+  let node = "#!/usr/bin/env node\n"
+  language "ambiguous interpreter" "tool" node Nothing "unclassified"
+  language "interpreter excludes modeline" "tool" (node <> "# -*- mode: python -*-\n") Nothing "unclassified"
+  language "modeline narrows interpreter" "tool" (node <> "// vim: ft=typescript\n") (Just "TypeScript") "modeline"
+  language "commented modeline" "tool" "/* -*- mode: python -*- */" (Just "Python") "modeline"
+  language "commented Rust" "sample.rs" (comment "fn foo() {}\n") Nothing "unclassified"
   let mode = modeOn sample "demo"
   check "inclusive range" (mode (fromGregorian 2024 2 28) == Just AIAssisted &&
     mode (fromGregorian 2024 3 1) == Just AIAssisted && mode (fromGregorian 2024 3 2) == Just Independent)
@@ -58,6 +90,18 @@ main = do
   checkChanges tmp
   bracket (openTempFile tmp "settings.json") (removeFile . fst) $ \(file, handle) -> do
     hClose handle
+    writeFile file $ "{\"ledger\":\"unused\",\"names\":[\"Private\"]," ++
+      "\"sources\":[{\"id\":\"a\",\"paths\":[\"clone\"]}],\"exclusions\":[\"vendor\",\"\\ufffd\"]," ++
+      "\"languages\":[{\"path\":\"\\ufffd.m\",\"language\":\"Mercury\"}]}"
+    exact <- load file
+    let added path = Change Nothing (Just path) (Just (1,0)) Nothing (Just "x") ["x"] []
+        classify = classifyChanges exact . map added
+    check "replacement character override preserves Git bytes" $
+      classify ["\xef\xbf\xbd.m", "\xff.m"] == Right
+        [(Just "Mercury",1,0,"override",ruleVersion),(Nothing,1,0,"unclassified",ruleVersion)]
+    check "exclusions match valid components independently" $
+      classify ["\xef\xbf\xbd/a.hs", "vendor/\xff.hs", "\xff/a.hs"] ==
+        Right [(Just "Haskell",1,0,"extension",ruleVersion)]
     let fixture extra = writeFile file $ "{\"ledger\":\"unused\",\"names\":[\"Private\"]," ++
           "\"exclusions\":[],\"sources\":[{\"id\":\"a\",\"paths\":[\"clone\"]}" ++ extra ++ "]}"
     fixture ""

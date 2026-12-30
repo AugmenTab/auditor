@@ -3,6 +3,8 @@ module Auditor.Scan (Detection(..), scan, scanWith) where
 import Auditor.Changes (Change, extractChanges)
 import Auditor.Config (Config, ledgerPath, sourcePaths)
 import Auditor.History (enumerateSource)
+import Auditor.Language (classifyChanges)
+import qualified Data.Map.Strict as Map
 import Auditor.Ledger
 import Control.Exception (SomeAsyncException, SomeException, catchJust, fromException)
 import Control.Monad (forM, when)
@@ -13,7 +15,16 @@ import qualified Database.SQLite.Simple as SQL
 data Detection = Detection (Maybe [(String, Int64, Int64)]) (Maybe [(String, String)])
 
 scan :: Config -> IO (Int, String)
-scan config = scanWith config extractChanges (\_ _ -> pure (Detection Nothing Nothing))
+scan config = scanWith config extractChanges detect
+  where
+    detect _ changes = case classifyChanges config changes of
+      Left _ -> pure (Detection Nothing Nothing)
+      Right rows -> pure (Detection (Just (counts rows)) Nothing)
+    counts rows = [(lang,a,d) | (lang,(a,d)) <- Map.toList totals]
+      where
+        totals = Map.fromListWith add
+          [(lang,(fromIntegral a,fromIntegral d)) | (Just lang,a,d,_,_) <- rows]
+        add (a,d) (b,e) = (a+b,d+e)
 
 scanWith :: Config -> (FilePath -> String -> IO (Either String [Change]))
          -> (String -> [Change] -> IO Detection) -> IO (Int, String)
