@@ -141,3 +141,15 @@ Change extraction omits merge statistics to avoid counting changes from
 both parents again. This can miss edits made only during merge conflict
 resolution. Shallow or inaccessible history can leave changes incomplete
 until the missing objects are restored locally.
+
+Keep the logical source ID stable when moving a clone. List additional clones
+under that same ID to share completion records. Every scan checks all reachable
+history regardless of date. Removing a path or branch, or scanning an empty
+repository, leaves captured activity intact. Rewriting or cherry-picking a
+commit can give it a new ID, so the same work may count again.
+
+The scan coordinator commits one result at a time. After interruption or
+incomplete coverage, restore missing paths and objects and rerun to retry
+unfinished reachable commits. Scans and exports require exclusive ledger access.
+The CLI currently validates configuration only. Production ingestion leaves
+pending commits incomplete until both detectors are available.

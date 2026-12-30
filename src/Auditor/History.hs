@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Auditor.History (enumerateHistory) where
+module Auditor.History (enumerateHistory, enumerateSource) where
 
 import Auditor.Config
 import Auditor.Git (git, gitDirectory)
@@ -20,11 +20,19 @@ type History = (Map.Map String Day, Bool)
 enumerateHistory :: Config -> Ledger -> IO ([(String, String, Day)], [String])
 enumerateHistory config ledger = do
   results <- forM (sourcePaths config) $ \(source, paths) -> do
-    histories <- mapM (repository config) paths
-    let candidates = Map.toList (Map.unions (map fst histories))
-    pending <- filterM (fmap not . completed ledger source . fst) candidates
-    pure ([(source, token, day) | (token, day) <- pending], [source | any snd histories])
+    (pending, incomplete) <- enumerateSource config ledger source paths
+    pure ([(source, token, day) | (_, token, day) <- pending], [source | incomplete])
   pure (concatMap fst results, concatMap snd results)
+
+-- Keep the originating clone for extraction. Aliases may have different refs.
+enumerateSource :: Config -> Ledger -> String -> [FilePath] -> IO ([(FilePath, String, Day)], Bool)
+enumerateSource config ledger source paths = do
+  histories <- forM paths $ \path -> do
+    (entries, bad) <- repository config path
+    pure (Map.map (\day -> (path, day)) entries, bad)
+  let candidates = Map.toList (Map.unions (map fst histories))
+  pending <- filterM (fmap not . completed ledger source . fst) candidates
+  pure ([(path, token, day) | (token, (path, day)) <- pending], any snd histories)
 
 repository :: Config -> FilePath -> IO History
 repository config path = do
