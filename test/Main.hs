@@ -9,6 +9,8 @@ import Auditor.Config
 import Auditor.History (enumerateHistory)
 import System.Process (readProcess)
 import qualified Auditor.Ledger as Ledger
+import Auditor.Metrics (fullLedgerMetrics, overall, activeDays, additions, deletions)
+import qualified Data.Map.Strict as Map
 import qualified Database.SQLite.Simple as SQL
 import Control.Exception (bracket, try)
 import Control.Monad (unless)
@@ -134,6 +136,9 @@ checkLedger tmp = bracket (openTempFile tmp "ledger.sqlite") (removeFile . fst) 
     check "retry and collapse repeated hits" . (== [activity [hit]]) =<< Ledger.activities db
     check "update declaration" . (== [("demo","abc","independent")]) =<< Ledger.declarations db
     check "update scan status" . (== [("demo","complete")]) =<< Ledger.scanStatuses db
+    (metrics, gaps) <- fullLedgerMetrics db
+    let hs = overall (metrics Map.! "Haskell")
+    check "retained language metrics" (null gaps && activeDays hs == 1 && additions hs == 2 && deletions hs == 1)
 
 checkHistory :: FilePath -> IO ()
 checkHistory tmp = bracket (head . lines <$> readProcess "mktemp" ["-d",tmp </> "history.XXXXXXXX"] "")
