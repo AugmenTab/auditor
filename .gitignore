@@ -1,3 +1,5 @@
 dist/
 dist-newstyle/
 /auditor.json
+/snapshot.sqlite
+/summary.json

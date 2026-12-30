@@ -2,14 +2,33 @@
 
 Auditor is a local-first tool for preserving a personal record of engineering activity from Git history.
 
-The first release will scan local repositories and export a SQLite snapshot and a JSON summary. It will report active days, activity span and average active days per year, with line counts by language and separate evidence of library and framework use.
+`auditor scan` records local Git activity by programming language. `auditor export`
+reads the ledger offline, even after the original repositories are gone.
+
+## Offline export and recovery
+
+Run `auditor export` in a private directory with `auditor.json`, or use
+`auditor export --config /path/to/auditor.json`. Both outputs go in the current
+working directory. Keep the live ledger separate from these destinations.
+
+* `snapshot.sqlite` is a **private** SQLite backup. SQLite's `VACUUM INTO`
+  includes committed changes in the write-ahead log (WAL). The snapshot contains
+  source identifiers, commit tokens, counts and authorship assignments. Protect
+  it like the ledger. To restore offline, copy the snapshot alone to a fresh
+  path, check it with `sqlite3 restored.sqlite 'PRAGMA integrity_check'` (expect
+  `ok`), then set `ledger` in your config to the restored file. Never place it
+  over a live database or alongside old SQLite sidecars.
+* `summary.json` is a sanitized, versioned language-only JSON report for the
+  full ledger. It includes UTC activity dates, line totals, authorship groups,
+  classification versions and coverage, omitting source and commit identifiers.
+  Review activity patterns before sharing. It cannot restore the ledger.
+
+Both files are produced under one exclusive ledger lock. If the ledger is busy,
+wait for the scan or export to finish and retry. Export replaces existing files
+individually. On failure it exits with nonzero status. Treat the pair as incomplete,
+check permissions and free space, and retry in a clean directory.
 
 ## Native Linux installation
-
-`auditor scan` and `auditor export` validate a local JSON configuration.
-After validation each preview runs a synthetic in-memory backend check and prints a status
-message. Neither reads repositories nor writes archives or export files. See
-the [product requirements](docs/Auditor-PRD.md) for the planned release.
 
 Use Linux with GHC 9.6.7, cabal-install 3.14.1.1 and SQLite 3.34.1 as recorded
 in `toolchain.env`. Docker is only used for automated verification. On Debian
@@ -56,7 +75,7 @@ shares. Missing clones are allowed.
 Keep personal configuration, ledgers and exports outside public repositories.
 For example, copy the sample to a private directory, restrict the file to your
 user with `chmod 600 auditor.json`, and run `auditor scan` or `auditor export`
-from there. Only the root `auditor.json` is ignored by this project.
+from there. The root configuration and both root export files are ignored by Git.
 
 The top-level JSON object uses these fields. Omit optional settings to use
 their defaults. Strings must be nonblank.
@@ -69,7 +88,7 @@ their defaults. Strings must be nonblank.
   exact Git author aliases, preserving case and whitespace. Use simple email
   addresses such as `casey@example.test`. `coAuthors` defaults to `false`.
   Set it to `true` to request matching the same aliases in standard parsed
-  co-author trailers. The previews only validate settings.
+  co-author trailers.
 - `exclusions` replaces the entire default array. Each entry matches a whole
   file or directory component anywhere in a path. For example, `["scratch"]`
   excludes `src/scratch/x` and allows `vendor/x`. Use `[]` to disable all
@@ -158,5 +177,3 @@ commit can give it a new ID, so the same work may count again.
 The scan coordinator commits one result at a time. After interruption or
 incomplete coverage, restore missing paths and objects and rerun to retry
 unfinished reachable commits. Scans and exports require exclusive ledger access.
-The CLI currently validates configuration only. Production ingestion leaves
-pending commits incomplete until both detectors are available.

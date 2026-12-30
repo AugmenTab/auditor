@@ -17,7 +17,7 @@ options = info (commands <**> helper) (fullDesc <> progDesc "Local programming l
   where
     commands = hsubparser
       ( subcommand "scan" Scan "Scan local Git branches and remote-tracking refs offline into SQLite. Skip merge diffs and retry unfinished commits."
-     <> subcommand "export" Export "Validate export configuration" )
+     <> subcommand "export" Export "Export a private SQLite snapshot and sanitized JSON language summary offline" )
     subcommand name cmd description =
       command name (info ((,) cmd <$> configFile <**> helper) (progDesc description))
     configFile = strOption (long "config" <> metavar "FILE" <> value "auditor.json"

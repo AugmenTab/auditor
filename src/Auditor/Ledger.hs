@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Auditor.Ledger
-  ( Ledger, Operation(..), Activity(..), withLedger, atomic, recordCommit
+  ( Ledger, Operation(..), Activity(..), withLedger, backup, atomic, recordCommit
   , completed, activities, setDeclaration, reconcileDeclarations, declarations, setScanStatus, scanStatuses
   ) where
 
@@ -23,14 +23,27 @@ data Operation = Scan | Export
 data Activity = Activity String String Day [(String, Int64, Int64)] [(String, String)]
   deriving (Eq, Show)
 
--- Both operations hold the SQLite file lock until close, including between
--- transactions. Use the scoped connection sequentially within the callback.
+-- Use the scoped connection sequentially within the callback.
 withLedger :: FilePath -> Operation -> (Ledger -> IO a) -> IO a
-withLedger file _ action = SQL.withConnection file $ \conn -> do
+withLedger file operation action = SQL.withConnection file $ \conn -> do
   SQL.execute_ conn "PRAGMA foreign_keys = ON"
-  [SQL.Only "exclusive"] <- SQL.query_ conn "PRAGMA locking_mode = EXCLUSIVE" :: IO [SQL.Only String]
-  SQL.withExclusiveTransaction conn (migrate conn)
-  action (Ledger conn)
+  mode <- case operation of
+    Scan -> pure []
+    Export -> SQL.query_ conn "PRAGMA journal_mode" :: IO [SQL.Only String]
+  case mode of
+    [SQL.Only "wal"] -> do
+      -- An idle WAL reader can prevent exclusive file locking. Reserve the
+      -- writer for the entire export and read the committed state through a
+      -- second connection because VACUUM cannot run inside a transaction.
+      SQL.withExclusiveTransaction conn (migrate conn)
+      SQL.withExclusiveTransaction conn $ SQL.withConnection file (action . Ledger)
+    _ -> do
+      [SQL.Only "exclusive"] <- SQL.query_ conn "PRAGMA locking_mode = EXCLUSIVE" :: IO [SQL.Only String]
+      SQL.withExclusiveTransaction conn (migrate conn)
+      action (Ledger conn)
+
+backup :: Ledger -> FilePath -> IO ()
+backup (Ledger conn) path = SQL.execute conn "VACUUM INTO ?" (SQL.Only path)
 
 -- A savepoint also works as a standalone transaction. Releasing after
 -- ROLLBACK TO lets callers catch a failure and retry on the same connection.
