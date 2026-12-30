@@ -9,7 +9,7 @@ common defaults
   build-depends: base ^>=4.18, optparse-applicative
   ghc-options: -Wall
   hs-source-dirs: src
-  other-modules: Auditor, Auditor.Config, Auditor.Changes, Auditor.Language, Auditor.Linguist.Catalog, Auditor.Git, Auditor.History, Auditor.Scan, Auditor.Ledger, Auditor.Ledger.Schema, Auditor.Metrics
+  other-modules: Auditor, Auditor.Config, Auditor.Changes, Auditor.Language, Auditor.Linguist.Catalog, Auditor.Git, Auditor.History, Auditor.Scan, Auditor.Ledger, Auditor.Ledger.Schema, Auditor.Metrics, Auditor.Summary
   build-depends: beam-core, beam-sqlite, sqlite-simple, json-fleece-core,
                  json-fleece-aeson, bytestring, aeson, directory, filepath, time, containers, text, process, unix
 
