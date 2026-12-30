@@ -7,6 +7,9 @@ reads the ledger offline, even after the original repositories are gone.
 
 ## Offline export and recovery
 
+Follow the [tested recovery procedure and acceptance matrix](docs/Archival-Acceptance.md)
+to verify a backup in a fresh directory before reconnecting repositories.
+
 Run `auditor export` in a private directory with `auditor.json`, or use
 `auditor export --config /path/to/auditor.json`. Both outputs go in the current
 working directory. Keep the live ledger separate from these destinations.
