@@ -1,7 +1,7 @@
 module Auditor.Scan (Detection(..), scan, scanWith) where
 
 import Auditor.Changes (Change(..), extractNonMerge)
-import Auditor.Config (Config, ledgerPath, sourcePaths)
+import Auditor.Config (Config, Mode(..), ledgerPath, modeOn, sourcePaths)
 import Auditor.History (sourceCoverage, HistoryIssue(..))
 import Auditor.Language (classifyChanges, ruleVersion)
 import Data.IORef
@@ -72,12 +72,17 @@ coordinate config extract detect = catchJust synchronous run failure
                   recordCommit ledger (Activity source token day counts evidence)
                   pure []
                 _ -> pure ["Classification failed. Check historical blobs and language rules."]
+        -- Stored days remain authoritative even when the source is missing.
+        reconcileDeclarations ledger source (fmap modeName . modeOn config source)
         let problems = map describe issues ++ concat outcomes
         when (null problems) (setScanStatus ledger source "complete")
         pure problems
       pure $ case nub (concat results) of
         [] -> (0, "Scan complete")
         problems -> (1, unwords (["Scan incomplete."] ++ problems ++ ["Retry after repair."]))
+
+    modeName Independent = "independent"
+    modeName AIAssisted = "ai-assisted"
 
     describe MissingSource = "Source unavailable. Check configured repository paths and permissions."
     describe Shallow = "Shallow history. Provide a complete local clone."

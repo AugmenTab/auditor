@@ -1,12 +1,12 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Auditor.Ledger
   ( Ledger, Operation(..), Activity(..), withLedger, atomic, recordCommit
-  , completed, activities, setDeclaration, declarations, setScanStatus, scanStatuses
+  , completed, activities, setDeclaration, reconcileDeclarations, declarations, setScanStatus, scanStatuses
   ) where
 
 import Auditor.Ledger.Schema
 import Control.Exception (mask, onException)
-import Control.Monad (unless)
+import Control.Monad (forM_, unless)
 import Data.Int (Int64)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
@@ -85,6 +85,17 @@ setDeclaration (Ledger conn) source token mode = runBeamSqlite conn $
   runInsert $ insertOnConflict (dbDeclarations schema)
     (insertValues [Declaration (pack source) (pack token) (pack mode)])
     (conflictingFields primaryKey) (onConflictUpdateInstead declarationMode)
+
+reconcileDeclarations :: Ledger -> String -> (Day -> Maybe String) -> IO ()
+reconcileDeclarations ledger@(Ledger conn) source resolve = atomic ledger $ do
+  rows <- SQL.query conn
+    "SELECT token, day, mode FROM commits LEFT JOIN declarations USING(source, token) WHERE source = ?"
+    (SQL.Only source)
+  forM_ rows $ \(token, day, current) ->
+    case resolve day of
+      desired | desired == current -> pure ()
+      Just mode -> setDeclaration ledger source token mode
+      Nothing -> SQL.execute conn "DELETE FROM declarations WHERE source = ? AND token = ?" (source, token)
 
 declarations :: Ledger -> IO [(String,String,String)]
 declarations (Ledger conn) = runBeamSqlite conn $ do

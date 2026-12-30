@@ -84,8 +84,15 @@ their defaults. Strings must be nonblank.
   `ai-assisted` and a `ranges` array. Each range gives `from` and `to` UTC
   calendar dates (`YYYY-MM-DD`, both inclusive) and a `mode` using the same
   choices. A matching range wins over the default. Overlapping ranges within
-  a source must agree. Without either declaration activity stays unassigned.
+  a source must agree. Activity with no matching range and no default
+  stays unassigned. `independent` means work without generative AI assistance.
+  `ai-assisted` includes work produced by an AI agent and reviewed by you.
   These labels record the user's assessment and provide no forensic evidence.
+
+To correct authorship for retained activity, edit the source declarations in
+the configuration and run `scan` again. Auditor applies the changes using
+stored UTC dates even when the source is unavailable. The scan still reports
+incomplete coverage until the source is accessible again.
 
 ## Build and verify
 
