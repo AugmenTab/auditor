@@ -14,7 +14,7 @@ Start a standalone Haskell project from a minimal executable. Do not clone Launc
 
 ## 1. Summary
 
-Auditor is a small, local-first personal engineering activity ledger. It examines existing Git history, recognizes the user's contributions, records dated additions and deletions by language, and captures separate evidence of library and framework use. It distinguishes independent development from reviewed AI-assisted development and presents the underlying activity in a form useful for personal reference and integration with external tools.
+Auditor is a small, local-first personal engineering activity ledger. It examines existing Git history, recognizes the user's contributions and records dated additions and deletions by language. It distinguishes independent development from reviewed AI-assisted development and presents the underlying activity in a form useful for personal reference and integration with external tools.
 
 The immediate purpose is preservation. Access to Git repositories and local clones can be lost over time, and useful evidence of engineering activity should not depend on continued access to those repositories. The initial release must preserve permitted historical activity statistics in a portable form that survives loss of access, disk failure or replacement of a machine. It must not depend on a dashboard, hosting, paid services or a functioning server.
 
@@ -33,7 +33,7 @@ The application must avoid mutating repositories, matching arbitrary author ment
 ### Goals
 
 - Preserve a portable, independently queryable record of permitted personal engineering activity, including from repositories that will not remain available.
-- Count distinct active days and preserve dated technology evidence. Measure additions, deletions and net change only by language.
+- Count distinct active days by language. Measure additions, deletions and net change only by language.
 - Distinguish independent from AI-assisted work using simple, reviewable declarations.
 - Separate measured activity from claims about competence or years of professional experience.
 - Make repeated and interrupted scans safe, even after months offline.
@@ -60,7 +60,7 @@ The application must avoid mutating repositories, matching arbitrary author ment
 2. Configure the database location, Git identities, explicit repository paths with stable source IDs, and file exclusions.
 3. Include only sources that permit the standard ledger records described in section 6.6.
 4. Invoke the scanner manually. It reads locally available history without requiring a remote connection or modifying any repository.
-5. Review scan coverage, including missing sources, unresolved language counts, skipped content checks, supported technology rules and errors.
+5. Review scan coverage, including missing sources, unresolved language counts, skipped content checks, supported language rule versions and errors.
 6. Apply broad attribution declarations if known. Leave genuinely uncertain records unclassified.
 7. Run `auditor export` after scanning. Verify the SQLite snapshot and versioned JSON summary, then preserve a copy off the machine.
 8. The application may now be left unused for months. Its data remains useful without its original repositories or Auditor running.
@@ -73,7 +73,7 @@ The user can run this process manually whenever convenient. Continuous availabil
 
 ### 4.3 Reviewing experience (dashboard release)
 
-Start the server, open its local web dashboard, choose a date range, project, language/technology, and authorship mode, and inspect recorded activity. Correct attribution through simple supported configuration declarations or, if useful, a small interface operating on the same records. View total active days and the independent/AI-assisted breakdown without confusing a long calendar span with continuous practice.
+Start the server, open its local web dashboard, choose a date range, project, language, and authorship mode, and inspect recorded activity. Correct attribution through simple supported configuration declarations or, if useful, a small interface operating on the same records. View total active days and the independent/AI-assisted breakdown without confusing a long calendar span with continuous practice.
 
 ### 4.4 Future external integrations
 
@@ -112,15 +112,15 @@ The operating system owns scheduling. A later cron entry can call `scan` at any 
 - Identify a repository as a stable configured logical source rather than solely by a mutable absolute directory path. A relocated clone of the same source can be associated with its existing identifier.
 - Persist identifiers sufficient for deduplication and the associated activity transactionally. A commit reached through several selected refs must be counted once within its source; approved aliases for duplicate clones must reuse the same logical source. Keep any permitted identifiers needed for deduplication local.
 - Enumerate reachable commits, match configured identities and skip commits already completed for that source. Walking metadata again is acceptable. Never filter by last scan time or re-diff completed commits on an ordinary rescan. No graph index or traversal checkpoint is required.
-- Commit language counts, technology evidence and the completion marker atomically in bounded transactions. If a required object, diff or historical file cannot be read, persist no partial activity or completion marker for that commit. Report incomplete coverage, return a nonzero scan status and retry it on the next scan where reachable. Keep other successful work. Successfully read but unrecognized content is a valid unclassified result and may be marked complete.
+- Commit language counts and the completion marker atomically in bounded transactions. If a required object, diff or historical file cannot be read, persist no partial activity or completion marker for that commit. Report incomplete coverage, return a nonzero scan status and retry it on the next scan where reachable. Keep other successful work. Successfully read but unrecognized content is a valid unclassified result and may be marked complete.
 - Changes to branch ancestry, rebases, squash merges, imported forks, and cherry-picks can create new Git commit identities even where edits resemble old ones. Do not attempt universal patch-level equivalence. Document the limits and provide explicit logical-source aliasing rather than an elaborate deduplication engine. Preserve already captured historical activity after refs are rewritten or removed.
 - Missing repositories, removed paths, an empty scan, and dormancy do not erase history. Do not automatically reconcile the ledger to the set of currently reachable commits or delete previous evidence. A user-requested cleanup facility is not needed for 0.1.
 - Use SQLite uniqueness constraints and transactions for deduplication. Allow one scan at a time per ledger. Reject a second scan or an overlapping scan and export with a clear busy error. No queue, daemon or concurrent snapshot support is required.
 - Preserve durable schema and export compatibility. Track the schema version and use explicit migrations rather than destructive resets.
 
-### 6.3 Content-aware language detection and technology evidence (0.1)
+### 6.3 Content-aware language detection (0.1)
 
-Run both checks during the first scan of eligible history and on every newly ingested change. Read historical content locally through Git. Inspect the old version for deletions and the new version for additions, including renamed files. Never use the current checkout as a substitute. Report missing content as incomplete coverage.
+Classify languages during the first scan of eligible history and on every newly ingested change. Read historical content locally through Git. Inspect the old version for deletions and the new version for additions, including renamed files. Never use the current checkout as a substitute. Report missing content as incomplete coverage.
 
 **Language detection**
 
@@ -128,19 +128,7 @@ Run both checks during the first scan of eligible history and on every newly ing
 - Keep unresolved or conflicting results unclassified. Report their volume separately for coverage. Record the rule version and classification method. Assign each eligible addition or deletion to at most one language. Embedded-language splitting is out of scope.
 - Support simple exclusions for generated files, build products, lockfiles, vendor directories, and other data that would distort a personal coding activity report. Allow configuration to override defaults. Do not infer that every change to a file was substantive programming.
 
-**Library and framework evidence**
-
-Use a small versioned set of offline signatures. The required 0.1 set is Haskell imports of Orville, WAI and Warp, HTMX attributes such as `hx-get` and `hx-post` in HTML, and declarations of those Haskell packages in Cabal `build-depends` fields. Document the exact patterns and limitations. Keep rules in the executable. No plugin system or comprehensive registry is required. Preserve three evidence types.
-
-| Evidence | Example | Effect on technology metrics |
-|---|---|---|
-| Direct change | An added or removed Orville import or HTMX attribute | Counts toward observed activity on that date |
-| File context | An unchanged Orville import in a modified module | Retain the association separately |
-| Project context | A manifest dependency or explicit project tag | Retain the association separately, even if the manifest line changed |
-
-Match direct evidence only in actual changed source lines. Ignore patch headers and surrounding context. A manifest declaration is always project context. Multiple hits for the same technology and evidence type in a commit collapse to one observation. A direct reference signals an edit involving that technology. It cannot establish how much effort the work required.
-- Save only permitted normalized technology labels, evidence type, rule version and a link to the qualifying activity. Discard source text and unmatched identifiers. Commit evidence with language counts and the processed-commit marker. No per-project discovery catalog or confirmation step is required.
-- Keep detection in the scanner. No separate detector executable, full parser, symbol resolution, dependency graph or model is required. Document that unsupported signals cannot be recovered from the ledger once the source is gone.
+Library and framework discovery is deferred indefinitely. Existing schema and interfaces may remain dormant. Do not build custom HTML or Haskell parsers.
 
 ### 6.4 Authorship mode
 
@@ -157,7 +145,7 @@ Store or apply these declarations independently from immutable imported line cou
 
 ### 6.5 Activity metrics
 
-Compute the same three measures for each language or technology. The 0.1 JSON summary covers the full ledger with authorship breakdowns. In 0.2, apply dashboard and query filters before computing these measures.
+Compute the same three measures for each language. The 0.1 JSON summary covers the full ledger with authorship breakdowns. In 0.2, apply dashboard and query filters before computing these measures.
 
 1. **Active days.** Count distinct reporting dates with qualifying changes.
 2. **Activity span.** Show the first and most recent qualifying dates as a range. A single date is both endpoints. Gaps within the range remain visible in the yearly breakdown.
@@ -166,11 +154,11 @@ Compute the same three measures for each language or technology. The 0.1 JSON su
 For example, five active days in 2021 and 25 in 2026 give 30 active days across six calendar years, averaging 5 days per year. Show the actual endpoint dates. A yearly breakdown can show 5, 0, 0, 0, 0, 25. Flag known coverage gaps so a lack of observations is not mistaken for confirmed inactivity.
 
 Additional detail
-- Only language records may carry additions, deletions and optional net change. Omit churn fields entirely from technology records, including when filtering, exporting or querying. Never allocate a file's churn to its libraries or frameworks.
+- Only language records may carry additions, deletions and optional net change.
 - Show independent and AI-assisted activity, plus counts not yet assigned a mode.
 - Include coverage limitations. Reserve project detail for local use.
 
-A language day requires a nonzero textual addition or deletion in that language. A technology day requires direct change evidence under section 6.3. File and project context never contribute to any of the three measures. Deletion-only days qualify. Count a date once across commits and projects for the selected subject. A date can appear in both authorship modes. Use the union for overall totals.
+A language day requires a nonzero textual addition or deletion in that language. Deletion-only days qualify. Count a date once across commits and projects for the selected subject. A date can appear in both authorship modes. Use the union for overall totals.
 
 Derive activity dates from Git author timestamps in UTC. Use UTC for declaration ranges and year boundaries, independent of the host timezone. No timezone setting is needed.
 
@@ -184,7 +172,7 @@ Use SQLite for the single-user local ledger. It is a reasonable default for tran
 
 **Database access:** Use [`beam-core`](https://hackage.haskell.org/package/beam-core) with the [`beam-sqlite`](https://hackage.haskell.org/package/beam-sqlite) backend. Define typed table records, keys, schema descriptors and composable queries through Beam's Generics-based model. Do not introduce Persistent or Esqueleto, or require Template Haskell-generated schema/query declarations in Auditor. This is a deliberate implementation decision, not merely a library suggestion. Use focused lower-level SQLite operations where needed for connection settings, transactions, consistent backup, or SQLite-specific behavior; do not force operational primitives through the query DSL. Keep schema migrations explicit, versioned and reviewed; the implementation plan may choose Beam migration facilities or simple checked SQL migrations without adding unnecessary infrastructure. Validate package compatibility with the selected GHC and SQLite versions during project setup.
 
-The minimal conceptual model is logical repositories/sources, qualifying commits (or permitted deduplication tokens), per-commit language counts, dated technology evidence under section 6.3, authorship declarations, and schema/scan metadata. Exact schema is an implementation decision. Persist no source blobs, patch contents, raw commit messages, or full file paths as ordinary activity data. Avoid retaining unrelated contributor identities. Exclude sources that do not permit this standard record set. No aggregate-only ingestion or alternative retention model in 0.1. Respect access, confidentiality, licensing and contractual limits.
+The minimal conceptual model is logical repositories/sources, qualifying commits (or permitted deduplication tokens), per-commit language counts, authorship declarations, and schema/scan metadata. Exact schema is an implementation decision. Persist no source blobs, patch contents, raw commit messages, or full file paths as ordinary activity data. Avoid retaining unrelated contributor identities. Exclude sources that do not permit this standard record set. No aggregate-only ingestion or alternative retention model in 0.1. Respect access, confidentiality, licensing and contractual limits.
 
 - Keep database, local config and exports out of public Git repositories; never log sensitive data to shared CI, PRs, or external service calls.
 - Store only permitted identifiers needed to recognize already processed commits; use source aliases or redaction where repository names are sensitive. Private data stays local unless the user explicitly authorizes a particular transfer.
@@ -200,13 +188,13 @@ A small single-user web interface, not a complex analytics product. Default bind
 
 Suggested views:
 
-1. **Overview.** Show active days, activity span and average active days per year for each language and technology. Filter by date, source and mode.
-2. **Detail.** Show yearly active days including gaps, authorship breakdown and related projects. Show churn only for languages. Separate direct technology observations from file and project context.
+1. **Overview.** Show active days, activity span and average active days per year for each language. Filter by date, source and mode.
+2. **Detail.** Show yearly active days including gaps, authorship breakdown and related projects. Show churn only for languages.
 3. **Source/status:** Last scan result, source coverage, missing repositories and unclassified activity. Provide a straightforward way to discover configuration instructions and, if appropriate, correct coarse attribution.
 
 Use legible tables, basic time-series or calendar visualization where it conveys activity, accessible controls, and clear empty/error states. The interface should identify overlapping mode/day counts and avoid portraying unclassified evidence as independent development.
 
-Use the existing Haskell executable and Beam/SQLite ledger. A lightweight server-rendered UI using WAI/Warp, HTMX and Pico.css is suitable for 0.2. Defer cross-platform packaging, ARM builds and microserver deployment.
+Use the existing Haskell executable and Beam/SQLite ledger. Defer cross-platform packaging, ARM builds and microserver deployment.
 
 All frontend PRs, including any relevant revisions, must include actual rendered screenshots of the affected UI uploaded to the corresponding GitHub PR using `gh`. Verify rendered views against the approved wireframes where applicable. Do not approve UI work without this evidence.
 
@@ -218,7 +206,7 @@ Deliver a native Linux executable with `scan` and `export`. Organize the work ar
 
 1. Build the minimal CLI with the required dependencies, configuration and versioned SQLite schema.
 2. Ingest read-only Git history with identity matching, deduplication and retry behavior.
-3. Classify historical content, apply exclusions and capture technology evidence.
+3. Classify historical content, apply exclusions and aggregate language counts.
 4. Apply authorship declarations and produce the three metrics and sanitized Fleece JSON summary.
 5. Verify snapshot creation, independent restoration and the end-to-end archival workflow.
 
@@ -229,15 +217,15 @@ Required acceptance evidence using synthetic or authorized non-sensitive fixture
 3. Interrupt a scan after some transactions, rerun it, and compare the final records and totals with an uninterrupted reference run. A failed batch cannot be marked complete.
 4. Missing/unreadable sources report incomplete coverage without removing previously recorded records or preventing other sources from succeeding. Relocation through a configured alias and ref removal/rewrite do not silently erase or duplicate known history.
 5. Two changes on one day, a deletion-only change, distinct days, overlapping authorship modes, and a repository date-range override all yield correct totals. A deleted source can still have existing retained records relabeled without rescanning its Git history.
-6. Verify both export products offline. Decode the JSON independently and assert the documented schema, including null metrics, escaped strings, Unicode, omitted private fields and absence of technology churn. Review the actual encoding path. Reject hand-built JSON or any bypass of Fleece even if the output parses. Check generated CLI help and rejection of invalid arguments through `optparse-applicative`.
+6. Verify both export products offline. Decode the JSON independently and assert the documented schema, including null metrics, escaped strings, Unicode and omission of private fields. Review the actual encoding path. Reject hand-built JSON or any bypass of Fleece even if the output parses. Check generated CLI help and rejection of invalid arguments through `optparse-applicative`.
 7. Reject a second scan and an overlapping export clearly without disturbing the active scan. After scanning completes, export and restore into a clean directory without repositories. Compare records, totals and mode assignments.
 8. Demonstrate actual read-only operation on a Git fixture; no checkout, ref changes, hooks or writes to the worktree/.git. Exercise odd filenames, ambiguous extensions, shallow/unavailable histories and the documented merge policy.
 9. Provide reproducible build, verification and usage instructions, a sample config, and a release artifact or practical native build path. Unit and integration tests run without live provider calls.
 10. The user can conduct a local, authorized preservation run and check a small sample of independently verifiable counts and backup integrity. Never send private repository data to an agent environment for this check.
 11. Resolve Mercury and Objective-C files sharing the same `.m` extension using historical syntax. Leave an inconclusive example unclassified. Recognize an extensionless script from its Python shebang and another file from a modeline. Test deletion after a rename with the source absent from the checkout.
-12. Exercise an unchanged Orville import during an unrelated edit, added WAI and Warp imports, a Cabal-only dependency, and added and removed HTMX attributes. Only direct changes generate technology days. Repeated matches on one date count once. Verify unchanged language totals and absence of technology churn fields.
-13. Repeat and resume scans, then restore without repositories. Verify dated evidence types, mode breakdowns and all three metrics survive without duplicates, source text or raw imports. Test the six-year example in section 6.5, a single-day selection and an empty selection.
-14. Simulate a missing historical blob for an eligible commit. Verify incomplete coverage, nonzero exit, no partial counts, no partial evidence and no completion marker for that commit. Restore the blob locally. Rescan twice and compare with an uninterrupted reference run. The recovered commit must appear exactly once. A successfully read ambiguous file must remain unclassified without triggering retries.
+12. Deferred indefinitely. Library and framework discovery is out of scope.
+13. Repeat and resume scans, then restore without repositories. Verify dated language counts, mode breakdowns and all three metrics survive without duplicates, source text or raw messages. Test the six-year example in section 6.5, a single-day selection and an empty selection.
+14. Simulate a missing historical blob for an eligible commit. Verify incomplete coverage, nonzero exit, no partial counts and no completion marker for that commit. Restore the blob locally. Rescan twice and compare with an uninterrupted reference run. The recovered commit must appear exactly once. A successfully read ambiguous file must remain unclassified without triggering retries.
 
 The first release is useful even if no further development occurs. Completing an actual local preservation run is a user-side milestone separate from validating the software. Synthetic tests establish product behavior, not that a particular user’s repository history has been preserved.
 
@@ -247,7 +235,7 @@ Deliver the third command, `serve`, and the minimal UI described in section 7. E
 
 ### 0.3 — optional integration and deployment
 
-When useful, support external consumers of the documented summaries, improve targeted technology classification, package the binary for additional architectures, and document optional OS-level cron/systemd configuration. Automatic ingestion of trusted coding-agent attribution could be considered later, but it must feed the same two-category model. Do not introduce an application-managed scheduler or server dependency. A public profile card, external hosting or any larger feature requires a separate product decision.
+When useful, support external consumers of the documented summaries, improve language classification, package the binary for additional architectures, and document optional OS-level cron/systemd configuration. Automatic ingestion of trusted coding-agent attribution could be considered later, but it must feed the same two-category model. Do not introduce an application-managed scheduler or server dependency. A public profile card, external hosting or any larger feature requires a separate product decision.
 
 ## 9. Implementation and verification
 
@@ -266,7 +254,7 @@ When useful, support external consumers of the documented summaries, improve tar
 | Git history is incomplete or duplicated by rewrite | Document coverage and simple identity-based deduplication; do not build universal patch equivalence or claim completeness. |
 | AI attribution cannot be proven from Git | Use declarations, leave uncertainty visible; only independent and AI-assisted substantive modes. |
 | Sparse activity mistaken for experience | Pair dates with active days and average days per year. Keep declared experience separate. |
-| Scope creep | Limit initial detection to documented signatures. Defer semantic analysis and external integrations. |
+| Scope creep | Limit initial detection to documented language rules. Defer semantic analysis and external integrations. |
 | Intermittent machine availability | Manual invocations and durable catch-up; optional OS scheduling later. |
 | Operational cost | Run on existing hardware and storage with no required paid dependency or cloud infrastructure. |
 

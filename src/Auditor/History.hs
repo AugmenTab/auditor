@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Auditor.History (enumerateHistory, enumerateSource) where
+module Auditor.History (enumerateHistory, enumerateSource, sourceCoverage, HistoryIssue(..)) where
 
 import Auditor.Config
 import Auditor.Git (git, gitDirectory)
@@ -15,7 +15,9 @@ import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import System.IO.Error (tryIOError)
 import Text.Read (readMaybe)
 
-type History = (Map.Map String Day, Bool)
+data HistoryIssue = MissingSource | Shallow | HistoryFailure deriving Eq
+
+type History = (Map.Map String Day, [HistoryIssue])
 
 enumerateHistory :: Config -> Ledger -> IO ([(String, String, Day)], [String])
 enumerateHistory config ledger = do
@@ -27,15 +29,20 @@ enumerateHistory config ledger = do
 -- Keep the originating clone for extraction. Aliases may have different refs.
 enumerateSource :: Config -> Ledger -> String -> [FilePath] -> IO ([(FilePath, String, Day)], Bool)
 enumerateSource config ledger source paths = do
+  (pending, issues) <- sourceCoverage True config ledger source paths
+  pure (pending, not (null issues))
+
+sourceCoverage :: Bool -> Config -> Ledger -> String -> [FilePath] -> IO ([(FilePath, String, Day)], [HistoryIssue])
+sourceCoverage includeMerges config ledger source paths = do
   histories <- forM paths $ \path -> do
-    (entries, bad) <- repository config path
+    (entries, bad) <- repository includeMerges config path
     pure (Map.map (\day -> (path, day)) entries, bad)
   let candidates = Map.toList (Map.unions (map fst histories))
   pending <- filterM (fmap not . completed ledger source . fst) candidates
-  pure ([(path, token, day) | (token, (path, day)) <- pending], any snd histories)
+  pure ([(path, token, day) | (token, (path, day)) <- pending], concatMap snd histories)
 
-repository :: Config -> FilePath -> IO History
-repository config path = do
+repository :: Bool -> Config -> FilePath -> IO History
+repository includeMerges config path = do
   result <- tryIOError $ do
     -- An explicit git directory also supports bare repositories and gitfiles,
     -- without searching an unavailable path's parents for a different repo.
@@ -43,14 +50,17 @@ repository config path = do
     let run = git dir
     (ok, shallow) <- run ["rev-parse", "--is-shallow-repository"]
     let format = "%H%x00%at%x00%an%x00%ae%x00" ++ if coAuthors config then "%B" else ""
-    (clean, bytes) <- run ["log", "--branches", "--remotes", "--no-show-signature",
+    (clean, bytes) <- run $ ["log"] ++ ["--no-merges" | not includeMerges] ++
+                           ["--branches", "--remotes", "--no-show-signature",
                            "--no-notes", "--no-patch", "--encoding=UTF-8", "-z", "--format=" ++ format]
-    pure (records config (not (ok && clean && shallow == "false\n")) bytes)
-  pure (either (const (Map.empty, True)) id result)
+    let (entries, malformed) = records config (not clean) bytes
+    pure (entries, [MissingSource | not ok] ++ [Shallow | shallow == "true\n"] ++
+                   [HistoryFailure | ok && (malformed || shallow `notElem` ["false\n","true\n"])])
+  pure (either (const (Map.empty, [MissingSource])) id result)
 
 -- Each tformat record ends in NUL (-z), including the final record. Only
 -- decode fields needed for attribution, after separating the raw bytes.
-records :: Config -> Bool -> B.ByteString -> History
+records :: Config -> Bool -> B.ByteString -> (Map.Map String Day, Bool)
 records config incomplete = go Map.empty incomplete . B.split '\0'
   where
     go found bad [] = (found, bad)

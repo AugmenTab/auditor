@@ -13,10 +13,10 @@ import Options.Applicative
 data Command = Scan | Export deriving (Eq, Show)
 
 options :: ParserInfo (Command, FilePath)
-options = info (commands <**> helper) (fullDesc <> progDesc "Auditor configuration preview")
+options = info (commands <**> helper) (fullDesc <> progDesc "Local programming language activity ledger")
   where
     commands = hsubparser
-      ( subcommand "scan" Scan "Validate scan configuration"
+      ( subcommand "scan" Scan "Scan local Git branches and remote-tracking refs offline into SQLite. Skip merge diffs and retry unfinished commits."
      <> subcommand "export" Export "Validate export configuration" )
     subcommand name cmd description =
       command name (info ((,) cmd <$> configFile <**> helper) (progDesc description))

@@ -5,6 +5,7 @@ mkdir -p /tmp/cli/other /tmp/cli/tools
 cd /tmp/cli
 printf '#!/bin/sh\ntouch /tmp/cli/git-called\nexit 1\n' > tools/git
 chmod +x tools/git
+original_path=$PATH
 export PATH="$PWD/tools:$PATH"
 reject() {
   local pattern=$1
@@ -17,15 +18,13 @@ reject() {
 reject 'config|auditor.json' scan
 printf '{' > auditor.json
 reject 'config|json|parse' scan
+"$bin" export --config /work/examples/auditor.json
 for cmd in scan export; do
-  "$bin" "$cmd" --config /work/examples/auditor.json
   reject 'config|missing' "$cmd" --config missing.json
 done
 base='{"ledger":"ledger.db","names":["Private Person"],"sources":[{"id":"one","paths":["clone"]}]}'
 printf '%s' "$base" > auditor.json
-"$bin" scan
 "$bin" export
-(cd other && "$bin" scan --config ../auditor.json)
 test ! -e ledger.db && test ! -e other/ledger.db || exit 1
 test ! -e git-called
 bad() {
@@ -59,3 +58,17 @@ bad 'overlap|conflict' "$ranges"'{"from":"2024-02-29","to":"2024-03-02","mode":"
 reject 'overlap|conflict' export --config invalid.json
 cmp reference ledger.db
 test ! -e git-called
+
+# Valid scans now create the ledger and inspect local history.
+export PATH="$original_path"
+rm ledger.db
+git init -q clone
+(cd other && "$bin" scan --config ../auditor.json)
+test -s ledger.db && test ! -e other/ledger.db || exit 1
+"$bin" scan
+mkdir -p sample/data sample/repos
+cp /work/examples/auditor.json sample/
+git init -q sample/repos/main
+git init -q sample/repos/copy
+"$bin" scan --config sample/auditor.json
+test -s sample/data/ledger.sqlite

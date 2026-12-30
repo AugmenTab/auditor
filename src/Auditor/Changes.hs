@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Auditor.Changes (Change(..), extractChanges) where
+module Auditor.Changes (Change(..), extractChanges, extractNonMerge) where
 
 import Auditor.Git (git, gitDirectory, runGit)
 import Control.Exception (bracket)
@@ -20,7 +20,12 @@ data Change = Change (Maybe Bytes) (Maybe Bytes) (Maybe (Int, Int))
   deriving (Eq, Ord)
 
 extractChanges :: FilePath -> String -> IO (Either String [Change])
-extractChanges repo oid = do
+extractChanges repo oid = fmap (maybe [] id) <$> extractNonMerge repo oid
+
+-- A shallow boundary can hide parents from log --no-merges. Check the
+-- actual headers and distinguish a merge from an empty ordinary commit.
+extractNonMerge :: FilePath -> String -> IO (Either String (Maybe [Change]))
+extractNonMerge repo oid = do
   result <- tryIOError $ do
     dir <- gitDirectory repo >>= makeAbsolute
     format <- checked (git dir ["rev-parse", "--show-object-format"])
@@ -52,15 +57,15 @@ require ok = unless ok (fail "Unavailable or malformed Git data")
 
 type Run = [String] -> IO Bytes
 
-extract :: Run -> String -> IO [Change]
+extract :: Run -> String -> IO (Maybe [Change])
 extract run oid = do
   kind <- run ["cat-file","-t",oid]
   require (kind == "commit\n")
   commit <- run ["cat-file","commit",oid]
   let headers = takeWhile (not . B.null) (B.lines commit)
   case filter (B.isPrefixOf "parent ") headers of
-    _:_:_ -> pure []
-    _ -> do
+    _:_:_ -> pure Nothing
+    _ -> fmap Just $ do
       void $ run ["read-tree",oid]
       diff <- run ["diff-tree","--root","--no-commit-id","-r","-M","-l0",
         "--no-ext-diff","--no-textconv","--raw","--numstat","-z","-U0",

@@ -5,6 +5,7 @@ cp -a /work/app /work/src /work/test /work/tests .
 cabal build --offline all
 cabal test --offline all
 cabal exec --offline -- ghc -dynamic -isrc -outputdir /tmp/scan-obj "$1" -o /tmp/scan-test
+scanner=$(cabal list-bin exe:auditor)
 mkdir /tmp/scan-fixture
 cd /tmp/scan-fixture
 export HOME=$PWD GIT_CONFIG_NOSYSTEM=1
@@ -125,8 +126,11 @@ test "$(query "SELECT count(*) FROM technology_evidence WHERE token='$edit'")" =
 run normal
 check_calls
 config production.db
-reject production
-if test -e "$db"; then size 0; fi
+run production
+grep -Fq "Skipped binary entries: 0; excluded changed file sides: 0" log
+test "$(query 'SELECT count(*) FROM commits')" = 3
+test "$(query "SELECT count(*) FROM language_counts WHERE language='Haskell' AND additions=1 AND deletions=0")" = 3
+test "$(query 'SELECT count(*) FROM technology_evidence')" = 0
 config blob.db
 obj="$repo/.git/objects/${blob:0:2}/${blob:2}"
 mv "$obj" /tmp/scan-blob
@@ -199,3 +203,22 @@ check_calls
 dump > after-empty
 diff -u retained after-empty
 if grep -aEq 'PRIVATE-content|PRIVATE-message|PRIVATE-mail|PRIVATE-person|PRIVATE-ERROR|PRIVATE-repo' mixed.db error.db; then echo 'private data retained'; exit 1; fi
+
+# A shallow log presents the merge tip as a root. Repair must converge
+# without retaining a completion marker for that apparent root.
+g merge -q --no-ff -m PRIVATE-merge "$edit"
+merge=$(g rev-parse HEAD)
+config full-merge.db
+run production
+absent "$merge"
+dump > reference
+git clone -q --depth=1 "file://$PWD/$repo" shallow-merge
+config shallow-merge.db '"shallow-merge"'
+rc=0
+"$scanner" scan --config config.json >log 2>&1 || rc=$?
+test "$rc" = 1
+grep -iq shallow log
+absent "$merge"
+git -C shallow-merge fetch -q --unshallow
+run production
+compare
