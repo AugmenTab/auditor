@@ -7,7 +7,7 @@ cd "$dir"
 mkdir tools
 cat > tools/git <<'SH'
 #!/bin/sh
-echo "$*" >> "$HOME/calls"
+echo "$*" >> "${0%/*}/calls"
 exec /usr/bin/git "$@"
 SH
 chmod +x tools/git
@@ -55,9 +55,9 @@ tip=$(git rev-parse HEAD)
 cd ..
 echo '{"ledger":"db","names":["Example"],"sources":[{"id":"demo","paths":["repo"]}]}' > auditor.json
 measure() {
-  : > calls
+  : > tools/calls
   PATH="$PWD/tools:$PATH" tools/measure "$bin" "$1" >/dev/null
-  echo "git $(wc -l < calls) init $(grep -c ' init ' calls) db $(stat -c%s db)"
+  echo "git $(wc -l < tools/calls) init $(grep -c ' init ' tools/calls) db $(stat -c%s db)"
 }
 for bin do
   echo "$bin $(stat -c%s "$bin")"
