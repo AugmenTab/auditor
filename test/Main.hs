@@ -2,7 +2,7 @@
 module Main (main) where
 
 import Auditor (Command(..), SummaryVersion(..), options)
-import Auditor.Changes (Change(..), extractChanges)
+import Auditor.Changes (Change(..), FileMode(..), Side(..), extractChanges)
 import Auditor.Language (classifyChanges, ruleVersion, Observation(..), Method(..))
 import Data.ByteString.Lazy (ByteString)
 import Data.Int (Int32)
@@ -65,7 +65,7 @@ main = do
       comment body = "/*\n" <> body <> "*/\n"
       language label path body lang origin = do
         let ls = B.lines body
-            change = Change Nothing (Just path) (Just (length ls,0)) Nothing (Just body) ls []
+            change = TextChange Nothing (Just (Side path Regular body (length ls)))
         check label (classifyChanges sample [change] == Right [Observation lang (fromIntegral (length ls)) 0 origin])
       syntaxCase label body lang = language label "sample.m" body (Just lang) Syntax
       unresolved label body = language label "sample.m" body Nothing Unclassified
@@ -103,7 +103,7 @@ main = do
       "\"sources\":[{\"id\":\"a\",\"paths\":[\"clone\"]}],\"exclusions\":[\"vendor\",\"\\ufffd\"]," ++
       "\"languages\":[{\"path\":\"\\ufffd.m\",\"language\":\"Mercury\"}]}"
     exact <- load file
-    let added path = Change Nothing (Just path) (Just (1,0)) Nothing (Just "x") ["x"] []
+    let added path = TextChange Nothing (Just (Side path Regular "x" 1))
         classify = classifyChanges exact . map added
     check "replacement character override preserves Git bytes" $
       classify ["\xef\xbf\xbd.m", "\xff.m"] == Right
@@ -208,13 +208,13 @@ checkChanges tmp = bracket (head . lines <$> readProcess "mktemp" ["-d",tmp </> 
         object hash = ".git/objects" </> take 2 hash </> drop 2 hash
     original <- run
     check "use committed attributes, ignore checkout, index and local overrides" $ case original of
-      Right entries -> Change Nothing (Just "binary.dat") Nothing Nothing Nothing [] [] `elem` entries &&
-        Change Nothing (Just "plain") (Just (1,0)) Nothing (Just "readable\n") ["readable"] [] `elem` entries
+      Right entries -> Binary Nothing (Just "binary.dat") `elem` entries &&
+        TextChange Nothing (Just (Side "plain" Regular "readable\n" 1)) `elem` entries
       _ -> False
     edited <- extractChanges "." edit
     check "historical attributes and file type change" $ case edited of
-      Right entries -> Change (Just "binary.dat") (Just "binary.dat") Nothing Nothing Nothing [] [] `elem` entries &&
-        Change (Just "plain") (Just "plain") (Just (1,1)) (Just "readable\n") (Just "link") ["link"] ["readable"] `elem` entries
+      Right entries -> Binary (Just "binary.dat") (Just "binary.dat") `elem` entries &&
+        TextChange (Just (Side "plain" Regular "readable\n" 1)) (Just (Side "plain" Symlink "link" 1)) `elem` entries
       _ -> False
     let retry label hash action expected = do
           renameFile (object hash) "saved"

@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Main where
-import Auditor.Changes (Change(..), extractChanges)
+import Auditor.Changes (Change(..), FileMode(..), Side(..), extractChanges)
 import Auditor.Config (Config, loadConfig)
 import Auditor.Language (Observation(..), methodName, classifyChanges, catalogRevision, ruleVersion)
 import Control.Monad (unless, forM_)
@@ -24,7 +24,7 @@ expect cfg label changes rows = do
   check (label ++ " got " ++ show result) (fmap sort result == Right (sort rows))
 
 added :: B.ByteString -> B.ByteString -> Change
-added path body = Change Nothing (Just path) (Just (length ls,0)) Nothing (Just body) ls []
+added path body = TextChange Nothing (Just (Side path Regular body (length ls)))
   where ls = B.lines body
 
 row :: String -> Int -> Int -> String -> Row
@@ -61,8 +61,8 @@ main = do
   let ignored = ["generated/a.hs","src/build/a.py","dist/a.rs","vendor/a.hs","src/node_modules/a.py","frontend/package-lock.json","Cargo.lock"]
   expect cfg "Default exclusions" [one p "content" | p <- ignored] []
   expect custom "Replacement exclusions" [one "vendor/a.hs" "x",one "raw-data/a.hs" "x",one "raw-database/a.hs" "x"] [row "Haskell" 1 0 "extension",row "Haskell" 1 0 "extension"]
-  expect cfg "Binary and empty" [Change Nothing (Just "binary.py") Nothing Nothing (Just "a\0b") [] [],one "empty.m" ""] []
-  let edit x y a b = Change (Just x) (Just y) (Just (1,1)) (Just a) (Just b) ["new"] ["old"]
+  expect cfg "Binary and empty" [Binary Nothing (Just "binary.py"),one "empty.m" ""] []
+  let edit x y a b = TextChange (Just (Side x Regular a 1)) (Just (Side y Regular b 1))
   expect cfg "Side-specific exclusion" [edit "vendor/a.hs" "a.py" "old" "new"] [row "Python" 1 0 "extension"]
   expect cfg "Side-specific path" [edit "a.hs" "a.py" "old" "new"] [row "Python" 1 0 "extension",row "Haskell" 0 1 "extension"]
   expect cfg "Full content outside changed lines" [edit "a.m" "a.m" (mercury <> "old") (objc <> "new")] [row "Mercury" 0 1 "syntax",row "Objective-C" 1 0 "syntax"]
@@ -70,10 +70,10 @@ main = do
   case classify cfg [one "run.py" "#!/usr/bin/python3\n# -*- mode: python -*-\npass\n"] of
     Right [(Just "Python",3,0,m,v)] -> check "Missing agreeing-hint provenance" (m `elem` ["shebang","modeline","extension"] && v == ruleVersion)
     _ -> fail "Agreeing hints duplicated or lost volume"
-  forM_ [Change (Just "old.hs") Nothing (Just (0,1)) Nothing Nothing [] ["x"],Change Nothing (Just "new.py") (Just (1,0)) Nothing Nothing ["x"] []] $ \bad ->
-    case classify cfg [one "ok.hs" "x",bad] of
-      Left msg | not (null msg) -> pure ()
-      _ -> fail "Incomplete input returned partial counts"
+  -- Side requires both path and blob. A Gitlink is never a blob.
+  case classify cfg [one "ok.hs" "x",TextChange Nothing (Just (Side "new.py" Gitlink "x" 1))] of
+    Left msg | not (null msg) -> pure ()
+    _ -> fail "Invalid input returned partial counts"
   let historical oid = do
         result <- extractChanges "repo" oid
         pure (result >>= classify cfg)

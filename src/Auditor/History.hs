@@ -8,7 +8,6 @@ import Control.Monad (forM)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlphaNum, isAscii, isSpace, toLower)
 import qualified Data.Map.Strict as Map
-import qualified Data.Set as Set
 import qualified Data.Text as T
 import Data.Text.Encoding (decodeUtf8')
 import Data.Time (Day, utctDay)

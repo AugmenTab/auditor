@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Main where
-import Auditor.Changes (Change(..), extractChanges)
+import Auditor.Changes (Change(..), FileMode(..), Side(..), extractChanges)
 import Auditor.Config (loadConfig)
 import Auditor.History (enumerateHistory)
 import Auditor.Ledger (Operation(..), completedTokens, withLedger)
@@ -27,13 +27,12 @@ main = do
       old = Just (B.intercalate "\n" a)
       edited = Just (B.intercalate "\n" b)
       renamed = Just (B.unlines c)
-      text :: Maybe B.ByteString -> Maybe B.ByteString -> (Int,Int) -> Maybe B.ByteString -> Maybe B.ByteString -> [B.ByteString] -> [B.ByteString] -> Change
-      text x y n = Change x y (Just n)
-      normalize (Change x y Nothing _ _ adds subs) = Change x y Nothing Nothing Nothing adds subs
-      normalize entry = entry
+      text x y (added,deleted) oldBody newBody =
+        let side n path body = Side <$> path <*> pure Regular <*> body <*> pure n
+        in TextChange (side deleted x oldBody) (side added y newBody)
       expect label oid expected = do
         result <- readCommit oid
-        unless (fmap (sort . map normalize) result == Right (sort expected)) (fail label)
+        unless (fmap (sort) result == Right (sort expected)) (fail label)
       incomplete oid = do
         result <- readCommit oid
         case result of
@@ -47,14 +46,14 @@ main = do
       forM_ [root,edit,rename,pureRename,del,side] $ \oid ->
         unless (oid `elem` [h | ("one",h,_) <- found]) (fail "Lost reachable ordinary commit")
       expect "Root, binary, empty or odd path" root
-        [text Nothing (Just p) (7,0) Nothing old a [],
-         Change Nothing (Just "binary") Nothing Nothing Nothing [] [],
-         text Nothing (Just "empty.m") (0,0) Nothing (Just "") [] []]
-      expect "Ordinary edit or context leakage" edit [text (Just p) (Just p) (2,1) old edited plus ["old"]]
-      expect "Edited rename" rename [text (Just p) (Just q) (1,1) edited renamed ["last"] ["end"]]
-      expect "Unchanged rename" pureRename [text (Just q) (Just f) (0,0) renamed renamed [] []]
-      expect "Deleted historical file" del [text (Just f) Nothing (0,8) renamed Nothing [] c]
-      expect "Side branch" side [text Nothing (Just "side") (1,0) Nothing (Just "side text\n") ["side text"] []]
+        [text Nothing (Just p) (7,0) Nothing old,
+         Binary Nothing (Just "binary"),
+         text Nothing (Just "empty.m") (0,0) Nothing (Just "")]
+      expect "Ordinary edit or context leakage" edit [text (Just p) (Just p) (2,1) old edited]
+      expect "Edited rename" rename [text (Just p) (Just q) (1,1) edited renamed]
+      expect "Unchanged rename" pureRename [text (Just q) (Just f) (0,0) renamed renamed]
+      expect "Deleted historical file" del [text (Just f) Nothing (0,8) renamed Nothing]
+      expect "Side branch" side [text Nothing (Just "side") (1,0) Nothing (Just "side text\n") ]
       expect "Merge stats must be omitted" merge []
       incomplete (replicate 40 'a')
     rows <- completedTokens ledger "one"

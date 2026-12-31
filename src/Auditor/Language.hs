@@ -1,6 +1,6 @@
 module Auditor.Language (Observation(..), Method(..), methodName, black, classifyChanges, catalogRevision, ruleVersion) where
 
-import Auditor.Changes (Change(..))
+import Auditor.Changes (Change(..), Side(..), FileMode(..))
 import Auditor.Config (Config, excluded, languageOverride)
 import Auditor.Linguist.Catalog (catalog, catalogRevision)
 import qualified Data.ByteString.Char8 as B
@@ -37,22 +37,20 @@ data Observation = Observation
 classifyChanges :: Config -> [Change] -> Either String [Observation]
 classifyChanges config = fmap concat . traverse classify
   where
-    classify (Change _ _ Nothing _ _ _ _) = Right []
-    classify (Change old new (Just (a,d)) before after _ _) =
-      (++) <$> side new after a 0 <*> side old before 0 d
-    side _ _ 0 0 = Right []
-    side Nothing _ _ _ = Left "Missing historical path"
-    side (Just raw) content a d
-      | any (excluded config) (mapMaybe decodePath (B.split '/' raw)) = Right []
-      | otherwise = case content of
-          Nothing -> Left "Missing historical blob"
-          Just body -> Right [case decodePath raw >>= languageOverride config of
-            Just lang -> observation (Just lang) Override
-            Nothing -> case detect (takeFileName path) body of
-              Just (lang,origin) -> observation (Just lang) origin
-              Nothing -> observation Nothing Unclassified]
+    classify Binary{} = Right []
+    classify (TextChange old new) = (++) <$> side True new <*> side False old
+    side _ Nothing = Right []
+    side adding (Just (Side raw mode body n))
+      | mode == Gitlink = Left "Gitlink passed as blob"
+      | n == 0 || any (excluded config) (mapMaybe decodePath (B.split '/' raw)) = Right []
+      | otherwise = Right [case decodePath raw >>= languageOverride config of
+          Just lang -> observation (Just lang) Override
+          Nothing -> case detect (takeFileName path) body of
+            Just (lang,origin) -> observation (Just lang) origin
+            Nothing -> observation Nothing Unclassified]
       where
-        observation lang = Observation lang (fromIntegral a) (fromIntegral d)
+        observation lang = if adding then Observation lang (fromIntegral n) 0
+                           else Observation lang 0 (fromIntegral n)
         -- Only catalog detection tolerates malformed bytes. Configuration
         -- requires exact UTF-8 matches, independently for each exclusion.
         decodePath = either (const Nothing) (Just . T.unpack) . decodeUtf8'
@@ -123,7 +121,7 @@ modelines raw = mapMaybe (`Map.lookup` modes) (emacs ++ vim)
     mode _ = []
     vim = [m | (c:rest) <- tails (' ':line), isSpace c, marker <- ["vim:","vi:","ex:"],
            Just options <- [stripPrefix marker rest],
-           option <- words (map (\c -> if c == ':' then ' ' else c) options),
+           option <- words (map (\ch -> if ch == ':' then ' ' else ch) options),
            key <- ["ft=","filetype=","syntax="], Just m <- [stripPrefix key option]]
 
 syntax :: [String] -> String -> [(String,Method)]
