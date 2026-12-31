@@ -99,8 +99,8 @@ test "$(wc -l < calls)" = 2
 if grep -Fxq "$first" calls; then exit 1; fi
 compare
 config write.db
-# Initialize an empty schema through the existing export lock API.
-run export
+# Initialize an empty schema through the scan lock.
+run initialize
 query "CREATE TRIGGER reject_evidence BEFORE INSERT ON technology_evidence WHEN NEW.token='$edit' BEGIN SELECT RAISE(ABORT,'PRIVATE-ERROR'); END;"
 reject normal
 absent "$edit"

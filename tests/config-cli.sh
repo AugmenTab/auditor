@@ -18,13 +18,13 @@ reject() {
 reject 'config|auditor.json' scan
 printf '{' > auditor.json
 reject 'config|json|parse' scan
-"$bin" export --config /work/examples/auditor.json
+reject "ledger|export" export --config /work/examples/auditor.json
 for cmd in scan export; do
   reject 'config|missing' "$cmd" --config missing.json
 done
 base='{"ledger":"ledger.db","names":["Private Person"],"sources":[{"id":"one","paths":["clone"]}]}'
 printf '%s' "$base" > auditor.json
-"$bin" export
+reject "ledger|export" export
 test ! -e ledger.db && test ! -e other/ledger.db || exit 1
 test ! -e git-called
 bad() {

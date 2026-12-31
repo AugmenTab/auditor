@@ -13,6 +13,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (pack, unpack)
 import Data.Time (Day)
+import System.Directory (getFileSize, makeAbsolute)
 import Database.Beam
 import Database.Beam.Backend.SQL.BeamExtensions
 import Database.Beam.Sqlite (runBeamSqlite)
@@ -25,22 +26,36 @@ data Activity = Activity String String Day [(String, Int64, Int64)] [(String, St
 
 -- Use the scoped connection sequentially within the callback.
 withLedger :: FilePath -> Operation -> (Ledger -> IO a) -> IO a
-withLedger file operation action = SQL.withConnection file $ \conn -> do
+withLedger file Scan action = SQL.withConnection file $ \conn -> do
   SQL.execute_ conn "PRAGMA foreign_keys = ON"
-  mode <- case operation of
-    Scan -> pure []
-    Export -> SQL.query_ conn "PRAGMA journal_mode" :: IO [SQL.Only String]
-  case mode of
-    [SQL.Only "wal"] -> do
-      -- An idle WAL reader can prevent exclusive file locking. Reserve the
-      -- writer for the entire export and read the committed state through a
-      -- second connection because VACUUM cannot run inside a transaction.
-      SQL.withExclusiveTransaction conn (migrate conn)
-      SQL.withExclusiveTransaction conn $ SQL.withConnection file (action . Ledger)
-    _ -> do
-      [SQL.Only "exclusive"] <- SQL.query_ conn "PRAGMA locking_mode = EXCLUSIVE" :: IO [SQL.Only String]
-      SQL.withExclusiveTransaction conn (migrate conn)
-      action (Ledger conn)
+  exclusive conn (migrate conn)
+  action (Ledger conn)
+withLedger file Export action = do
+  path <- makeAbsolute file
+  size <- getFileSize path
+  unless (size > 0) (fail "Empty ledger")
+  -- SQLite URI mode prevents creation even if the path disappears after stat.
+  let uri = "file:" ++ concatMap escape path ++ "?mode=rw"
+  SQL.withConnection uri $ \conn -> do
+    mode <- SQL.query_ conn "PRAGMA journal_mode" :: IO [SQL.Only String]
+    case mode of
+      -- Reserve the WAL writer while VACUUM runs outside a transaction.
+      [SQL.Only "wal"] -> SQL.withExclusiveTransaction conn $ do
+        validateExport conn
+        SQL.withConnection uri (action . Ledger)
+      _ -> do
+        exclusive conn (validateExport conn)
+        action (Ledger conn)
+  where
+    escape '%' = "%25"
+    escape '?' = "%3f"
+    escape '#' = "%23"
+    escape c = [c]
+
+exclusive :: SQL.Connection -> IO () -> IO ()
+exclusive conn prepare = do
+  [SQL.Only "exclusive"] <- SQL.query_ conn "PRAGMA locking_mode = EXCLUSIVE" :: IO [SQL.Only String]
+  SQL.withExclusiveTransaction conn prepare
 
 backup :: Ledger -> FilePath -> IO ()
 backup (Ledger conn) path = SQL.execute conn "VACUUM INTO ?" (SQL.Only path)

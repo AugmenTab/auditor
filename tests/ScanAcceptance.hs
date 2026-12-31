@@ -2,7 +2,7 @@ module Main where
 
 import Auditor.Config (loadConfig, ledgerPath)
 import Auditor.Changes (extractChanges)
-import Auditor.Ledger (withLedger, Operation(Export))
+import Auditor.Ledger (withLedger, Operation(..))
 import Auditor.Scan (scanWith, scan, Detection(..))
 import Control.Exception (AsyncException(UserInterrupt), throwIO, try)
 import Control.Monad (unless, when)
@@ -40,6 +40,7 @@ main = do
       run = scanWith cfg extract detect
   case mode of
     "production" -> scan cfg >>= report
+    "initialize" -> withLedger (ledgerPath cfg) Scan (const (pure ()))
     "export" -> withLedger (ledgerPath cfg) Export (const (pure ()))
     "interrupt" -> do
       result <- try run :: IO (Either AsyncException (Int,String))

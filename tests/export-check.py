@@ -127,3 +127,31 @@ assert re.search(r'withLedger\b[^$]{0,250}\bExport\b',source,re.S), 'use the led
 assert re.search(r'\bsummaryJSON\b',source), 'use the accepted Fleece summary'
 assert re.search(r'vacuum\s+into|sqlite3_backup|backupInit|backup_init|backupDatabase|\bbackup\b',source,re.I), 'use a supported SQLite backup operation'
 assert not re.search(r'Data\.Aeson|\b(?:toJSON|toEncoding|encodeFile|copyFile|copyFileWithMetadata)\b',source), 'avoid serialization and snapshot bypasses'
+
+# Every rejected input must leave the last successful archive byte-identical.
+previous = snap.read_bytes(), summary.read_bytes()
+for name in ['missing', 'wrong/ledger', 'empty', 'corrupt', 'unrelated', 'spoof', 'future']:
+    path = root/name
+    if name == 'wrong/ledger':
+        path.parent.mkdir()
+    if name == 'empty':
+        path.touch()
+    if name == 'corrupt':
+        path.write_bytes(b'not sqlite')
+    if name in ['unrelated', 'spoof', 'future']:
+        if name == 'future':
+            shutil.copyfile(snap, path)
+        with sqlite3.connect(path) as db:
+            db.execute('create table unrelated (x)')
+            db.execute('pragma user_version=' + str(dict(unrelated=0, spoof=1, future=999)[name]))
+    original = path.read_bytes() if path.exists() else None
+    (root/'auditor.json').write_text(json.dumps(dict(config, ledger=name)))
+    reject('export', 'export|ledger')
+    assert (path.read_bytes() if path.exists() else None) == original
+    assert (snap.read_bytes(), summary.read_bytes()) == previous
+
+(root/'auditor.json').write_text(json.dumps(dict(config, ledger='empty %?#.db', sources=[])))
+run(binary, 'scan')
+export()
+assert not records(snap)['commits']
+assert json.loads(summary.read_text())['languages'] == []

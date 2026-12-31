@@ -2,6 +2,7 @@
 {-# LANGUAGE MultiParamTypeClasses, OverloadedStrings, TypeFamilies #-}
 module Auditor.Ledger.Schema where
 
+import Control.Monad (unless)
 import Data.Int (Int64)
 import Data.Text (Text)
 import Data.Time (Day)
@@ -82,8 +83,26 @@ migrate conn = do
       [SQL.Only objects] <- SQL.query_ conn "SELECT count(*) FROM sqlite_master"
       if (objects :: Int) == 0 then mapM_ (SQL.execute_ conn) versionOne
         else fail "Unsupported ledger version 0 in nonempty database"
-    1 -> pure ()
+    1 -> checkTables conn versionOne
     _ -> fail ("Unsupported ledger version " ++ show version)
+
+-- Match the table definitions shipped by Auditor. A user_version alone is
+-- not a database identity. SQLite preserves these definitions in VACUUM INTO.
+checkTables :: SQL.Connection -> [SQL.Query] -> IO ()
+checkTables conn ddl = do
+  tables <- SQL.query_ conn "SELECT sql FROM sqlite_master WHERE type='table'"
+  let expected = [SQL.Only statement | SQL.Query statement <- init ddl]
+  unless (all (`elem` tables) expected) (fail "Invalid Auditor schema")
+
+validateExport :: SQL.Connection -> IO ()
+validateExport conn = do
+  [SQL.Only version] <- SQL.query_ conn "PRAGMA user_version"
+  case version :: Int of
+    1 -> checkTables conn versionOne
+    _ -> fail "Unsupported ledger version"
+  integrity <- SQL.query_ conn "PRAGMA integrity_check" :: IO [SQL.Only String]
+  violations <- SQL.query_ conn "SELECT count(*) FROM pragma_foreign_key_check" :: IO [SQL.Only Int]
+  unless (integrity == [SQL.Only "ok"] && violations == [SQL.Only 0]) (fail "Invalid ledger")
 
 versionOne :: [SQL.Query]
 versionOne =
