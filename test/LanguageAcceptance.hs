@@ -1,8 +1,8 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Main where
+module LanguageAcceptance (main) where
 import Auditor.Changes (Change(..), FileMode(..), Side(..), extractChanges)
 import Auditor.Config (Config, loadConfig)
-import Auditor.Language (Observation(..), methodName, classifyChanges, catalogRevision, ruleVersion)
+import Auditor.Language (Observation(Observation), methodName, classifyChanges, catalogRevision, ruleVersion)
 import Control.Monad (unless, forM_)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isHexDigit, isSpace)

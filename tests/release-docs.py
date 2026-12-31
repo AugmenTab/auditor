@@ -28,13 +28,13 @@ for n in [*range(1, 12), 13, 14]:
     cells = rows[n]
     assert len(cells) >= 3 and all(cells[:3]), n
     evidence = ' '.join(cells[2:])
-    refs = re.findall(r'tests/[\w./-]+-run\.sh', evidence)
+    refs = re.findall(r'tests/verify\.sh', evidence)
     assert refs and all(Path(p).is_file() for p in refs), n
     if n in (9, 10):
-        assert 'tests/release-run.sh' in refs, n
+        assert 'tests/verify.sh release' in evidence, n
         assert 'pending' not in ' '.join(cells).lower(), n
 assert 'defer' in ' '.join(rows[12]).lower()
-for pattern in [r'6\.1', r'6\.2', r'6\.3', r'6\.4', r'6\.5', r'6\.6', r'(section|§)\s*8', r'(section|§)\s*9', r'Linux', r'unverified|untested|not tested', r'Fleece', r'optparse-applicative', r'Beam', r'privacy|private', r'independent', r'synthetic', r'off-device', r'acceptance|approval', r'limitation|finding', r'tests/release-run.sh']:
+for pattern in [r'6\.1', r'6\.2', r'6\.3', r'6\.4', r'6\.5', r'6\.6', r'(section|§)\s*8', r'(section|§)\s*9', r'Linux', r'unverified|untested|not tested', r'Fleece', r'optparse-applicative', r'Beam', r'privacy|private', r'independent', r'synthetic', r'off-device', r'acceptance|approval', r'limitation|finding', r'tests/verify.sh release']:
     assert re.search(pattern, review, re.I), pattern
 sources = re.findall(r'(?:src|app)/[\w./-]+\.hs', review)
 assert sources and all(Path(p).is_file() for p in sources), 'Review must cite actual implementation files'

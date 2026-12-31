@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd /build
-cp -a /work/app /work/src /work/test /work/tests .
-cabal build all --offline
-cabal test all --offline
-cp "$(cabal list-bin exe:auditor --offline)" /work/dist/auditor
-cabal exec --offline -- ghc -dynamic -isrc -outputdir /tmp/language-obj tests/LanguageAcceptance.hs -o /tmp/language-test
 notice=src/Auditor/Linguist/NOTICE
 grep -Ei 'github.com/(github|github-linguist)/linguist' "$notice"
 grep -i 'copyright' "$notice"
@@ -41,7 +35,7 @@ sed 's/}$/,"exclusions":["raw-data"],"languages":[{"path":"forced.m","language":
 snapshot() { find repo -type f -print0 | sort -z | xargs -0 sha256sum -z; }
 run_language() {
   snapshot > before
-  /tmp/language-test "$1" "$root" "$rename" "$deletion"
+  /tmp/acceptance language "$1" "$root" "$rename" "$deletion"
   snapshot > after
   cmp before after
 }

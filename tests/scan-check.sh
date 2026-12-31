@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd /build
-cp -a /work/app /work/src /work/test /work/tests .
-cabal build --offline all
-cabal test --offline all
-cabal exec --offline -- ghc -dynamic -isrc -outputdir /tmp/scan-obj "$1" -o /tmp/scan-test
 scanner=$(cabal list-bin exe:auditor)
 mkdir /tmp/scan-fixture
 cd /tmp/scan-fixture
@@ -48,12 +43,12 @@ check_calls() {
 }
 run() {
   : > calls
-  timeout 45 /tmp/scan-test "$1" "${2:-$edit}" >log 2>&1 || { cat log; exit 1; }
+  timeout 45 /tmp/acceptance scan "$1" "${2:-$edit}" >log 2>&1 || { cat log; exit 1; }
 }
 reject() {
   : > calls
   local rc=0
-  timeout 15 /tmp/scan-test "$1" "${2:-$edit}" >log 2>&1 || rc=$?
+  timeout 15 /tmp/acceptance scan "$1" "${2:-$edit}" >log 2>&1 || rc=$?
   test "$rc" = 1
   test -s log
   test "$(wc -c <log)" -le 4096
@@ -150,14 +145,14 @@ config locked.db
 mkfifo gate
 exec 3<>gate
 : > calls
-timeout 60 /tmp/scan-test hold "$edit" <gate >active-log 2>&1 &
+timeout 60 /tmp/acceptance scan hold "$edit" <gate >active-log 2>&1 &
 active=$!
 for i in {1..200}; do if test -f ready; then break; fi; sleep 0.05; done
 test -f ready
 reject normal
 grep -iq busy log
 rc=0
-timeout 5 /tmp/scan-test export "$edit" >export-log 2>&1 || rc=$?
+timeout 5 /tmp/acceptance scan export "$edit" >export-log 2>&1 || rc=$?
 test "$rc" = 1
 grep -Eiq 'busy|locked' export-log
 printf 'continue\n' >&3

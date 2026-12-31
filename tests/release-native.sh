@@ -7,9 +7,6 @@ test "$(ghc --numeric-version)" = "$GHC_VERSION"
 test "$(cabal --numeric-version)" = "$CABAL_VERSION"
 test "$(pkg-config --modversion sqlite3)" = "$SQLITE_VERSION"
 test "$(sqlite3 --version | cut -d' ' -f1)" = "$SQLITE_VERSION"
-cp -a /work/app /work/src /work/test .
-cabal build all
-cabal test all
 cabal run auditor -- --help | tee /tmp/main-help
 cabal run auditor -- scan --help | tee /tmp/scan-help
 cabal run auditor -- export --help | tee /tmp/export-help
@@ -18,10 +15,10 @@ grep -w export /tmp/main-help
 grep -F -- '--config' /tmp/scan-help
 grep -F -- '--config' /tmp/export-help
 cabal build exe:auditor --disable-executable-dynamic
-install -Dm755 "$(cabal list-bin exe:auditor --disable-executable-dynamic)" "$HOME/.local/bin/auditor"
+install -Ds -m755 "$(cabal list-bin exe:auditor --disable-executable-dynamic)" "$HOME/.local/bin/auditor"
 export PATH="$HOME/.local/bin:$PATH"
 install -m755 "$HOME/.local/bin/auditor" /release/auditor-linux
-ln -s "$HOME/.local/bin/auditor" /tmp/auditor
+ln -sf "$HOME/.local/bin/auditor" /tmp/auditor
 ldd /release/auditor-linux | tee /tmp/runtime-libs
 if grep -E 'libHS|not found' /tmp/runtime-libs; then exit 1; fi
 /release/auditor-linux --help

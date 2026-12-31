@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ ! -f src/Auditor/Ledger.hs ]]; then
-  echo 'Auditor.Ledger persistence API is missing' >&2
-  exit 1
-fi
-cabal build exe:auditor
-cabal exec -- ghc -dynamic -isrc -outputdir /tmp/ledger-obj "$1" -o /tmp/ledger-acceptance
 mkdir -p /tmp/private-repository-fixture
-/tmp/ledger-acceptance
+/tmp/acceptance ledger
 ledger=/tmp/private-repository-fixture/activity.sqlite
 sqlite3 "$ledger" 'PRAGMA integrity_check' | grep -Fx ok
 sqlite3 "$ledger" .dump > /tmp/ledger-dump

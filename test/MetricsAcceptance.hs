@@ -1,9 +1,9 @@
-module Main where
+module MetricsAcceptance (main) where
 
 import Auditor.Config (Mode(..))
 import Auditor.Language (Observation(..), Method(..))
 import Auditor.Ledger
-import Auditor.Metrics (Metrics(..), LanguageMetrics(..), fullLedgerMetrics)
+import Auditor.Metrics (Metrics(..), LanguageMetrics(LanguageMetrics), fullLedgerMetrics)
 import Control.Monad (forM_, unless)
 import Data.Int (Int64)
 import Data.List (sort)

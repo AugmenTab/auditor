@@ -1,4 +1,4 @@
-module Main where
+module ConfigAcceptance (main) where
 import Auditor.Config
 import Control.Monad (unless, forM_)
 import Data.Time.Calendar (fromGregorian)

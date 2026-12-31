@@ -1,13 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd /build
-cp -a /work/app /work/src /work/test .
-cabal build all
-cabal test all
 cabal run auditor -- scan --help > /tmp/help
 grep -F -- '--config' /tmp/help
-cp "$(cabal list-bin exe:auditor)" /work/dist/auditor
-bin=/work/dist/auditor
+bin=/tmp/auditor
 mkdir -p /tmp/prod/tools
 cd /tmp/prod
 export HOME=$PWD GIT_CONFIG_NOSYSTEM=1

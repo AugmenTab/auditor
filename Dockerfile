@@ -3,4 +3,4 @@ RUN apt-get update && apt-get install -y --allow-downgrades --no-install-recomme
 RUN cabal user-config init && sed -i 's|http://hackage.haskell.org|https://hackage.haskell.org|' /root/.config/cabal/config && cabal update
 WORKDIR /build
 COPY auditor.cabal cabal.project cabal.project.freeze ./
-RUN mkdir app src test && cabal build all --only-dependencies && cabal clean
+RUN mkdir app src test && cabal build all --only-dependencies

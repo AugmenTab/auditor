@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Main where
+module SummaryAcceptance (main) where
 
 import Auditor.Config (Mode(..))
 import Auditor.Language (Observation(..), Method(..))

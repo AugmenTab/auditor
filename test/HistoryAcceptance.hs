@@ -1,4 +1,4 @@
-module Main where
+module HistoryAcceptance (main) where
 
 import Auditor.Config (loadConfig)
 import Auditor.History (enumerateHistory)

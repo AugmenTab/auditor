@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd /build
-cp -a /work/app /work/src /work/test /work/tests .
-cabal build --offline all
-cabal test --offline all
-cabal exec --offline -- ghc -dynamic -isrc -outputdir /tmp/change-obj tests/ChangesAcceptance.hs -o /tmp/change-test
 mkdir /tmp/change-fixture
 cd /tmp/change-fixture
 export HOME=$PWD TMPDIR=$PWD/tmp GIT_CONFIG_NOSYSTEM=1
@@ -61,7 +56,7 @@ snapshot() {
 run_fixture() {
   snapshot > /tmp/change-before
   find . -mindepth 1 ! -name activity.sqlite -print0 | sort -z > /tmp/change-files
-  timeout 90 /tmp/change-test "$1" "$root" "$edit" "$rename" "$pure" "$del" "$side" "$merge" > /tmp/change-log 2>&1 || { cat /tmp/change-log; exit 1; }
+  timeout 90 /tmp/acceptance changes "$1" "$root" "$edit" "$rename" "$pure" "$del" "$side" "$merge" > /tmp/change-log 2>&1 || { cat /tmp/change-log; exit 1; }
   snapshot > /tmp/change-after
   cmp /tmp/change-before /tmp/change-after
   test ! -e invoked

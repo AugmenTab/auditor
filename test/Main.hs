@@ -1,6 +1,16 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Main (main) where
 
+import System.Environment (getArgs, withArgs)
+import qualified ChangesAcceptance
+import qualified ConfigAcceptance
+import qualified ExportOwner
+import qualified HistoryAcceptance
+import qualified LanguageAcceptance
+import qualified LedgerAcceptance
+import qualified MetricsAcceptance
+import qualified ScanAcceptance
+import qualified SummaryAcceptance
 import Auditor (Command(..), SummaryVersion(..), options)
 import Auditor.Changes (Change(..), FileMode(..), Side(..), extractChanges)
 import Auditor.Language (classifyChanges, ruleVersion, Observation(..), Method(..))
@@ -36,6 +46,18 @@ check name passed = do
 
 main :: IO ()
 main = do
+  args <- getArgs
+  case args of
+    [] -> smoke
+    name:rest -> case lookup name fixtures of
+      Just run -> withArgs rest run
+      Nothing -> fail "Unknown acceptance fixture"
+  where
+    fixtures =
+      [ ("changes", ChangesAcceptance.main), ("config", ConfigAcceptance.main), ("exportowner", ExportOwner.main), ("history", HistoryAcceptance.main), ("language", LanguageAcceptance.main), ("ledger", LedgerAcceptance.main), ("metrics", MetricsAcceptance.main), ("scan", ScanAcceptance.main), ("summary", SummaryAcceptance.main) ]
+
+smoke :: IO ()
+smoke = do
   rows <- querySample
   check "beam-sqlite-smoke" (rows == [42])
   let expected = decode "{\"value\":17}" :: Maybe Value

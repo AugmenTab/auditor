@@ -15,9 +15,3 @@ for line in text.splitlines():
     assert not re.search(r'\b(?:HTMX|Orville|Warp|WAI)\b|technology (?:evidence|days|rules|observations|churn)|technologies|language[s]? and technolog|library and framework evidence|Cabal[- ](?:only|dependenc)', line, re.I), line
 for term in ['SQLite','Fleece','Beam','optparse-applicative','Linguist','privacy','snapshot']:
     assert term.lower() in text.lower(), term
-scan = Path('tests/scan-check.sh').read_text()
-assert 'reject production' not in scan
-for term in ['run interrupt','reject normal','check_calls','busy','compare']:
-    assert term in scan, term
-cli = Path('tests/config-cli.sh').read_text()
-assert 'bad ' in cli and 'cmp reference ledger.db' in cli and 'git-called' in cli

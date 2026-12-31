@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd /build
-cp -a /work/app /work/src /work/test /work/tests .
-cabal build --offline exe:auditor
-cabal exec --offline -- ghc -dynamic -isrc -outputdir /tmp/history-obj tests/HistoryAcceptance.hs -o /tmp/history-test
 mkdir -p /tmp/history-fixture/repos /tmp/history-fixture/bin
 cd /tmp/history-fixture
 export PATH="$PWD/bin:$PATH" GIT_CONFIG_NOSYSTEM=1 HOME="$PWD"
@@ -73,7 +69,7 @@ snapshot() {
 }
 snapshot > before
 for zone in UTC0 PST8; do
-  TZ="$zone" timeout 90 /tmp/history-test "$root" "$localtip" "$remote" "$name" "$co" "$missing" "$zone"
+  TZ="$zone" timeout 90 /tmp/acceptance history "$root" "$localtip" "$remote" "$name" "$co" "$missing" "$zone"
   test ! -e invocations || { echo 'Hook or remote invoked' >&2; exit 1; }
   snapshot > after
   cmp before after || { echo 'Repository metadata or worktree changed' >&2; exit 1; }

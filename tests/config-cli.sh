@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-bin=/work/dist/auditor
+bin=/tmp/auditor
 mkdir -p /tmp/cli/other /tmp/cli/tools
 cd /tmp/cli
 printf '#!/bin/sh\ntouch /tmp/cli/git-called\nexit 1\n' > tools/git

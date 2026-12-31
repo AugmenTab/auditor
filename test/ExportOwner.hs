@@ -1,4 +1,4 @@
-module Main where
+module ExportOwner (main) where
 import Auditor.Config (Mode(..))
 import Auditor.Language (Observation(..), Method(..))
 import Auditor.Ledger

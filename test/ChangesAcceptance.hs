@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Main where
+module ChangesAcceptance (main) where
 import Auditor.Changes (Change(..), FileMode(..), Side(..), extractChanges)
 import Auditor.Config (loadConfig)
 import Auditor.History (enumerateHistory)
@@ -28,8 +28,8 @@ main = do
       edited = Just (B.intercalate "\n" b)
       renamed = Just (B.unlines c)
       text x y (added,deleted) oldBody newBody =
-        let side n path body = Side <$> path <*> pure Regular <*> body <*> pure n
-        in TextChange (side deleted x oldBody) (side added y newBody)
+        let fixtureSide n path body = Side <$> path <*> pure Regular <*> body <*> pure n
+        in TextChange (fixtureSide deleted x oldBody) (fixtureSide added y newBody)
       expect label oid expected = do
         result <- readCommit oid
         unless (fmap (sort) result == Right (sort expected)) (fail label)

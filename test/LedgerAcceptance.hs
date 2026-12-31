@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Main where
+module LedgerAcceptance (main) where
 
 import Auditor.Config (Mode(..))
 import Auditor.Language (Observation(..), Method(..))
@@ -8,6 +8,7 @@ import Control.Exception (SomeException, bracket, displayException, try)
 import Control.Monad (unless, void)
 import Data.Char (toLower)
 import Data.List (isInfixOf)
+import qualified Data.Map.Strict as Map
 import Data.Time (fromGregorian)
 import qualified Database.SQLite.Simple as SQL
 import System.Environment (setEnv)
@@ -61,10 +62,10 @@ emptyActivity = Activity "sourceA" c (fromGregorian 2020 1 1) "fixture" []
 verify :: Ledger -> [Activity] -> IO ()
 verify db expected = do
   actual <- classificationHistory db
-  let rows = [Historical "fixture" lang "extension" plus minus
-             | activity <- expected, Observation lang plus minus _ <- observations activity]
-  check ("unexpected ledger classifications: " ++ show actual)
-    (fst actual == 0 && length (snd actual) == length rows && all (`elem` snd actual) rows)
+  let totals = Map.fromListWith (\(x,y) (u,v) -> (x+u,y+v))
+        [(lang,(plus,minus)) | activity <- expected, Observation lang plus minus _ <- observations activity]
+      rows = [Historical "fixture" lang "extension" plus minus | (lang,(plus,minus)) <- Map.toList totals]
+  check ("unexpected ledger classifications: " ++ show actual) (actual == (0,rows))
   mapM_ (\activity -> completed db (activitySource activity) (activityToken activity)
                    >>= check "missing expected completion") expected
 

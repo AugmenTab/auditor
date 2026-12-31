@@ -1,4 +1,4 @@
-module Main where
+module ScanAcceptance (main) where
 
 import Auditor.Config (loadConfig, ledgerPath)
 import Auditor.Changes (extractChanges)

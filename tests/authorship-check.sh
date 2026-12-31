@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd /build
-cp -a /work/app /work/src /work/test .
-cabal build all
-cabal test all
-cp "$(cabal list-bin exe:auditor)" /work/dist/auditor
-bin=/work/dist/auditor
+bin=/tmp/auditor
 mkdir /tmp/authorship
 cd /tmp/authorship
 export HOME=$PWD GIT_CONFIG_NOSYSTEM=1

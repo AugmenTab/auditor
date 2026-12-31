@@ -23,3 +23,4 @@ test-suite smoke
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Main.hs
+  other-modules: ChangesAcceptance, ConfigAcceptance, ExportOwner, HistoryAcceptance, LanguageAcceptance, LedgerAcceptance, MetricsAcceptance, ScanAcceptance, SummaryAcceptance
