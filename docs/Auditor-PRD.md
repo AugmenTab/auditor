@@ -1,10 +1,10 @@
 # Auditor — Product Requirements Document
 
 **Date:** 28 December 2026  
-**Status:** Proposed for implementation  
+**Status:** Archival specification, revised 31 December 2026
 **Priority:** 0.1 archival release only
 
-Start a standalone Haskell project from a minimal executable. Do not clone Launchpad or introduce web infrastructure for 0.1. Sections describing 0.2 and later are roadmap context only. Do not plan or implement those work items in this handoff.
+Auditor 0.1 is a standalone Haskell CLI. Later releases below describe roadmap context only. Library and framework discovery remains deferred indefinitely.
 
 **Required implementation choices**
 
@@ -24,7 +24,7 @@ Auditor is a standalone, single-user application. It should have a small operati
 
 GitHub profile statistics generally describe visible repositories rather than an individual's complete engineering history. Public-language breakdowns also conflate existing code with a person's own work. They cannot represent professional activity across private repositories, distinguish substantive use from an old untouched study repository, or account reliably for an AI-assisted workflow.
 
-Auditor matches authors and co-authors, reads Git diff statistics, and inspects historical file contents and changed lines locally. It preserves dated observations so summaries remain useful after repository access ends.
+Auditor matches authors and co-authors, reads Git diff statistics, and inspects historical file contents locally. It preserves dated observations so summaries remain useful after repository access ends.
 
 The application must avoid mutating repositories, matching arbitrary author mentions, guessing ambiguous languages, or relying on shared intermediate logs. Aggregate totals alone are not a replacement for dated historical records with durable deduplication.
 
@@ -81,7 +81,7 @@ An external application may read a documented local API or consume a versioned, 
 
 ## 5. Product interface and lifecycle
 
-Deliver one executable named `auditor`. Implement only the two 0.1 commands in this handoff.
+Deliver one executable named `auditor`. Only scan and export belong to 0.1.
 
 | Command | Responsibility | Lifecycle |
 |---|---|---|
@@ -89,7 +89,7 @@ Deliver one executable named `auditor`. Implement only the two 0.1 commands in t
 | `auditor serve` | Local dashboard and read endpoints. Never starts scans implicitly. | 0.2 only. |
 | `auditor export` | Write a private SQLite snapshot and a sanitized JSON summary. | 0.1. Run after scanning. |
 
-Final flag spelling and config format are implementation decisions. A single YAML config is a reasonable default. Prefer a documented configuration path override, with relative paths resolved predictably, rather than hardcoding the current working directory.
+Read JSON configuration from `auditor.json` or `--config FILE`. Resolve paths relative to the config file. The optional export flag `--summary-version 2` selects the extended report. Preserve version 1 by default.
 
 `scan` and `export` are sufficient for the 0.1 archival release. `serve` is delivered in 0.2. Do not add a placeholder web service to the archival critical path.
 
@@ -104,6 +104,7 @@ The operating system owns scheduling. A later cron entry can call `scan` at any 
 - Scan all local branches and locally available remote-tracking branches. No ref selection options in 0.1. Record this policy. Read only locally present objects. Never fetch missing objects, contact remotes, switch branches, check out files, update refs, write to repositories or invoke hooks.
 - Obtain added/deleted line counts from Git diff statistics, not from the current contents of a worktree. Root commits and ordinary non-merge commits must be supported. By default omit merge commits' diff statistics to avoid counting integrated changes again; retain qualifying ordinary commits reachable through the selected refs. Document that merge-only resolutions and inaccessible or shallow history may be missed.
 - Use a structured, robust Git output format with unambiguous boundaries, including filenames containing whitespace; treat binary entries as non-line-based and do not invent line counts. Handle deletion-only commits. Classify a rename deliberately; an unchanged rename is not a code-writing day.
+- Ignore Gitlink sides independently, without submodule traversal or synthetic line counts. Preserve ordinary sides of type changes and other files in mixed commits.
 - Preserve records from all successful repositories even if another repository fails. Produce actionable, bounded diagnostics and a nonzero exit status for incomplete or failed scans; avoid printing private identifiers or commit messages by default.
 - Never imply an unavailable upstream, shallow clone, or unscanned branch has been fully covered.
 
@@ -111,6 +112,7 @@ The operating system owns scheduling. A later cron entry can call `scan` at any 
 
 - Identify a repository as a stable configured logical source rather than solely by a mutable absolute directory path. A relocated clone of the same source can be associated with its existing identifier.
 - Persist identifiers sufficient for deduplication and the associated activity transactionally. A commit reached through several selected refs must be counted once within its source; approved aliases for duplicate clones must reuse the same logical source. Keep any permitted identifiers needed for deduplication local.
+- Retry unavailable commit data through other eligible aliases of the same source. Preserve incomplete status for failed enumeration or unrecoverable changes.
 - Enumerate reachable commits, match configured identities and skip commits already completed for that source. Walking metadata again is acceptable. Never filter by last scan time or re-diff completed commits on an ordinary rescan. No graph index or traversal checkpoint is required.
 - Commit language counts and the completion marker atomically in bounded transactions. If a required object, diff or historical file cannot be read, persist no partial activity or completion marker for that commit. Report incomplete coverage, return a nonzero scan status and retry it on the next scan where reachable. Keep other successful work. Successfully read but unrecognized content is a valid unclassified result and may be marked complete.
 - Changes to branch ancestry, rebases, squash merges, imported forks, and cherry-picks can create new Git commit identities even where edits resemble old ones. Do not attempt universal patch-level equivalence. Document the limits and provide explicit logical-source aliasing rather than an elaborate deduplication engine. Preserve already captured historical activity after refs are rewritten or removed.
@@ -125,6 +127,7 @@ Classify languages during the first scan of eligible history and on every newly 
 **Language detection**
 
 - Bundle a pinned GitHub Linguist language catalog with the executable. Use filenames and extensions to identify candidates. Apply small deterministic Haskell rules to historical content, including shebangs, modelines and distinguishing syntax for ambiguous extensions. A path lookup alone cannot resolve ambiguity. Explicit user overrides take precedence. The required examples are Mercury and Objective-C syntax in `.m` files, an inconclusive `.m` file, an extensionless script with a Python shebang and an explicit editor modeline. Do not port the full Linguist engine.
+- Recognize Black by `.blk` through ordinary classification with explicit exclusions and overrides taking priority. Maintain its canonical color `#000000` separately from the generated catalog.
 - Keep unresolved or conflicting results unclassified. Report their volume separately for coverage. Record the rule version and classification method. Assign each eligible addition or deletion to at most one language. Embedded-language splitting is out of scope.
 - Support simple exclusions for generated files, build products, lockfiles, vendor directories, and other data that would distort a personal coding activity report. Allow configuration to override defaults. Do not infer that every change to a file was substantive programming.
 
@@ -176,8 +179,9 @@ The minimal conceptual model is logical repositories/sources, qualifying commits
 
 - Keep database, local config and exports out of public Git repositories; never log sensitive data to shared CI, PRs, or external service calls.
 - Store only permitted identifiers needed to recognize already processed commits; use source aliases or redaction where repository names are sensitive. Private data stays local unless the user explicitly authorizes a particular transfer.
+- Export requires a valid, existing ledger. Rejected inputs must leave previous exports intact. Preserve initialized zero-activity ledgers. Scans migrate v1 to v2 transactionally. Keep earlier methods, rule versions and unresolved volumes unknown when never recorded.
 - After scanning, produce a consistent SQLite snapshot using a supported backup method. Never blindly copy a database with uncheckpointed transactions. The snapshot is private and must restore independently of source repositories.
-- Also produce one sanitized, versioned JSON summary through the required Fleece schemas. Include UTC, metric definitions, rule versions, coverage limitations, the three metrics and authorship breakdowns. Include churn only for languages. Exclude project identifiers, paths, commit identifiers, personal details and source text. No CSV, selectable scopes or export filters in 0.1.
+- Also produce one sanitized, versioned JSON summary through the required Fleece schemas. Include UTC, metric definitions, rule versions, coverage limitations, the three metrics and authorship breakdowns. Include churn only for languages. Exclude project identifiers, paths, commit identifiers, personal details and source text. V1 describes the running classifier. V2 also reports historical method and version counts, known unresolved volume, unknown legacy commit count and local language metadata. No CSV, selectable scopes or export filters in 0.1.
 - Document and test a backup-and-restore procedure into a fresh location, with source repos absent; records and metrics must survive. Recommend a verified off-device copy using already available storage, under the user's control. No cloud account, upload, or purchase is required.
 - Keep operational cost zero for ordinary local use; neither scanning nor exporting requires the network or an AI model.
 - Defer consistent reads during active scans to the 0.2 service. Export remains an offline operation.
@@ -258,7 +262,7 @@ When useful, support external consumers of the documented summaries, improve lan
 | Intermittent machine availability | Manual invocations and durable catch-up; optional OS scheduling later. |
 | Operational cost | Run on existing hardware and storage with no required paid dependency or cloud infrastructure. |
 
-Before archival use, specify permitted sources, identities, exclusions and any authorship declarations, and choose an off-device backup location. Decide package versions, schema details, configuration format and flag spelling during implementation. The required dependencies and release boundaries are fixed. This document does not authorize access to restricted repositories.
+Before archival use, specify permitted sources, identities, exclusions and any authorship declarations, and choose an off-device backup location. The required dependencies and release boundaries are fixed. This document does not authorize access to restricted repositories.
 
 ## 11. Definition of success
 

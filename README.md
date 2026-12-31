@@ -26,6 +26,14 @@ working directory. Keep the live ledger separate from these destinations.
   classification versions and coverage, omitting source and commit identifiers.
   Review activity patterns before sharing. It cannot restore the ledger.
 
+Export opens an existing Auditor schema 1 or 2 ledger with SQLite URI
+`mode=rw`. It checks the table definitions, integrity and foreign keys before
+staging either output. Only `scan` initializes or migrates a ledger. A missing,
+empty file, unrelated database, corrupt input or unsupported version cannot
+replace a good backup. A successfully initialized ledger with zero commits
+is valid. Verify the configured path carefully. A different **valid** Auditor
+ledger is indistinguishable from an intentional choice.
+
 Both files are produced under one exclusive ledger lock. If the ledger is busy,
 wait for the scan or export to finish and retry. Export replaces existing files
 individually. On failure it exits with nonzero status. Treat the pair as incomplete,
@@ -75,19 +83,26 @@ cabal run auditor -- scan --help
 cabal run auditor -- export --help
 ```
 
-Install the portable build with Haskell libraries linked in. Use the same flag
+For the complete synthetic suite run `bash tests/verify.sh` with Docker. The shared image prepares dependencies once. Tests run with networking
+disabled, including the pinned Git sources in Cabal's build tree. To run groups
+independently, append names such as `remediation export`, `production`, or
+`release`. The [acceptance matrix](docs/Archival-Acceptance.md) maps the checks.
+
+Install the optimized build with Haskell libraries linked in. Cabal uses its
+default optimization level 1. Strip the installed copy and keep the unstripped
+build for diagnosis. Use the same flag
 for building and locating the result. The default dynamic build needs the
 matching GHC and Cabal store.
 
 ```sh
 cabal build exe:auditor --disable-executable-dynamic
-install -Dm755 "$(cabal list-bin exe:auditor --disable-executable-dynamic)" "$HOME/.local/bin/auditor"
+install -Ds -m755 "$(cabal list-bin exe:auditor --disable-executable-dynamic)" "$HOME/.local/bin/auditor"
 export PATH="$HOME/.local/bin:$PATH"
 ldd "$HOME/.local/bin/auditor"
 auditor --help
 ```
 
-Alternatively, install the trusted release download `dist/auditor-linux` with
+Alternatively, install the locally generated release artifact `dist/auditor-linux` from `bash tests/verify.sh release` with
 `install -Dm755 dist/auditor-linux "$HOME/.local/bin/auditor"` and repeat the
 PATH, linkage and help checks. The tested Linux aarch64 build requires a
 compatible glibc loader and libraries, GMP and SQLite (`libc6 libgmp10 libsqlite3-0`
@@ -99,7 +114,7 @@ are unverified. See the [release review](docs/Release-Review.md).
 ## Command reference
 
 - `auditor scan [--config FILE]` imports matching local history and applies mode declarations.
-- `auditor export [--config FILE]` writes both full-ledger outputs offline.
+- `auditor export [--config FILE] [--summary-version 1|2]` writes both full-ledger outputs offline. Version 1 remains the default. Choose 2 for historical rule and method totals, unresolved volume and local language metadata.
 - `auditor --help`, `auditor scan --help` and `auditor export --help` show usage.
   Invalid arguments and failed operations return nonzero.
 
@@ -196,12 +211,17 @@ A shallow clone contributes its available history. Shallow, unavailable or
 unreadable repositories leave their logical source incomplete for retry.
 
 Each logical source counts a full commit ID once across branches and clone
-aliases, skipping its completed ledger entries. Days use the author's UTC
+aliases, skipping its completed ledger entries. Eligible clones of the same
+source and Git object format can supply complementary objects. Failed extraction
+is retried at other candidate clones. A missing or shallow alias still leaves
+a coverage warning because it may have unique refs. Days use the author's UTC
 instant. Merge traversal includes both sides, but history enumeration alone
 cannot isolate contributions made only during merge conflict resolution.
 
 Change extraction omits merge statistics to avoid counting changes from
-both parents again. This can miss edits made only during merge conflict
+both parents again. Gitlinks (mode 160000) are ignored independently on
+each side. Transitions keep the ordinary file or symlink side, and symlinks
+use the stored link text. No submodule checkout or fetch occurs. This can miss edits made only during merge conflict
 resolution. Shallow or inaccessible history can leave changes incomplete
 until the missing objects are restored locally.
 
@@ -228,8 +248,14 @@ Git supplies textual line statistics for roots and ordinary changes. Auditor
 uses the historical new path and blob for additions and the old ones for
 deletions, including detected renames. Binary entries, excluded sides and
 unchanged renames contribute no lines. An exact language override wins on
-eligible paths. Otherwise `auditor-1` uses the bundled GitHub Linguist catalog
+eligible paths. Otherwise `auditor-2` uses the bundled GitHub Linguist catalog
 (see `src/Auditor/Linguist/Catalog.hs` for the pinned revision).
+
+Auditor adds **Black** (`.blk`, canonical color `#000000`) locally in
+`src/Auditor/Language.hs`. The generated upstream catalog stays unchanged.
+Use `auditor export --summary-version 2` and find the entry with
+`language == "Black"` in `provenance.localLanguages` to read its `color`.
+No parser or override is required.
 
 1. Look for a literal filename, falling back to the longest known suffix.
 2. Intersect available candidates with recognized interpreter hints from a
@@ -247,6 +273,20 @@ complete. Missing required blobs need repair and retry. The ledger records
 method and rule version. Ordinary repeats skip completed commits even after
 rule or exclusion changes. There is no embedded-language splitting or full
 Linguist analysis.
+
+## Ledger versions and reports
+
+Before upgrading, export the schema 1 ledger to a fresh directory, verify the
+copy and keep it separately. The first scan creates schema 2 in an exclusive
+transaction without replacing any existing records. `classification_runs`
+records the rule version for each newly completed commit. `classifications`
+groups its additions and deletions by method and language. An empty language
+with method `unclassified` represents unresolved volume. Neither table stores
+file names or contents. Join both on `(source, token)` to inspect a private
+sample. A missing run means the earlier scanner retained no evidence. Its
+unresolved volume is unknown. Old counts remain available and unchanged.
+Exporting a schema 1 ledger alone preserves schema 1. Older binaries cannot
+read schema 2. Restore the verified original separately if needed.
 
 In the [JSON report](docs/summary-v1.md), a nonzero addition or deletion makes
 that UTC author date active for the language. Overall days count the union

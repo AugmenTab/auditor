@@ -47,7 +47,7 @@ ORDER BY c.day, c.source, c.token, l.language;
 
 ## PRD section 8 evidence
 
-Run `bash tests/verify.sh` from the project root with Docker and Python 3.
+Run `bash tests/verify.sh` from the project root with Docker.
 Only image preparation needs network access. The runner builds and tests all
 components from a read-only checkout with container networking disabled.
 The commands below also work independently. The release group repeats the
