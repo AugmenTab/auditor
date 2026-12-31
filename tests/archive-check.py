@@ -4,15 +4,12 @@ import re
 import shutil
 import sqlite3
 import subprocess
-import sys
 import tempfile
 import time
 from contextlib import closing
 from pathlib import Path
 
-container, directory = sys.argv[1:]
-root = Path(directory)
-base = ['docker', 'exec', '-w', '/fixture', container]
+root = Path('/fixture')
 binary = '/tmp/auditor'
 alpha, beta = 'PrivateAlpha', 'PrivateBeta'
 independent, assisted = 'independent', 'ai-assisted'
@@ -29,7 +26,7 @@ def configure():
 
 
 def run(*args, failure=None, cwd='/fixture'):
-    result = subprocess.run(['docker', 'exec', '-w', cwd, container, *args], capture_output=True, text=True, timeout=60)
+    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=60)
     log = result.stdout + result.stderr
     if failure:
         assert result.returncode and re.search(failure, log, re.I), (args, log)
@@ -62,7 +59,7 @@ done
 exec /usr/bin/git "$@"
 ''')
     wrapper.chmod(0o755)
-    with subprocess.Popen(base + ['bash', '-c', 'PATH=/fixture/tools:$PATH exec /tmp/auditor scan']) as owner:
+    with subprocess.Popen(['bash', '-c', 'PATH=/fixture/tools:$PATH exec /tmp/auditor scan']) as owner:
         try:
             for _ in range(400):
                 if (root/'paused').exists():

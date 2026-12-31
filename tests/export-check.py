@@ -1,17 +1,19 @@
-import json, os, re, shutil, sqlite3, subprocess, sys, time
+import json, os, re, select, shutil, sqlite3, subprocess, sys, time
 from pathlib import Path
-container, directory = sys.argv[1:]
-root = Path(directory)
-base = ['docker','exec','-w','/fixture',container]
+from contextlib import closing
+root = Path('/fixture')
 binary = '/tmp/auditor'
 ledger = root/'private-ledger.sqlite'
 snap = root/'snapshot.sqlite'
 summary = root/'summary.json'
 config = {'ledger':ledger.name,'names':['PrivatePerson'],'emails':['private@example.test'],'coAuthors':True,'sources':[{'id':'PrivateProject','paths':['PrivateRepo'],'default':'independent'}]}
-(root/'auditor.json').write_text(json.dumps(config))
+def configure(**changes):
+    (root/'auditor.json').write_text(json.dumps(dict(config, **changes)))
+
+configure()
 
 def run(*args, success=True):
-    result = subprocess.run(base+list(args),capture_output=True,text=True,timeout=30)
+    result = subprocess.run(args,capture_output=True,text=True,timeout=30)
     if success:
         assert result.returncode == 0, (args,result.stdout,result.stderr)
     return result
@@ -28,7 +30,10 @@ def reject(command, pattern):
         assert secret.lower() not in message.lower(), 'private data in diagnostics'
 
 def records(path):
-    with sqlite3.connect(f'file:{path}?mode=ro',uri=True) as db:
+    # Read detached copies without creating sidecars. The live WAL needs
+    # normal SQLite locking and recovery.
+    flags = 'mode=rw' if path == ledger else 'mode=ro&immutable=1'
+    with closing(sqlite3.connect(f'{path.as_uri()}?{flags}',uri=True)) as db:
         assert db.execute('pragma integrity_check').fetchall() == [('ok',)]
         assert db.execute('pragma user_version').fetchone() == (2,)
         assert not db.execute('pragma foreign_key_check').fetchall()
@@ -53,7 +58,7 @@ bad = run(binary,'export','--invalid-export-option',success=False)
 assert bad.returncode != 0 and 'usage' in (bad.stderr+bad.stdout).lower()
 snap.unlink()
 summary.unlink()
-owner = subprocess.Popen(base+['/tmp/acceptance','exportowner'])
+owner = subprocess.Popen(['/tmp/acceptance','exportowner'])
 try:
     for _ in range(300):
         if (root/'ready').exists(): break
@@ -121,3 +126,48 @@ for obstacle in [snap,summary]:
         if output.exists(): output.unlink()
     export()
     assert records(snap)==expected and json.loads(summary.read_text())==data
+# Every rejected input must leave the last successful archive byte-identical.
+previous = snap.read_bytes(), summary.read_bytes()
+with subprocess.Popen(['stdbuf','-oL','sqlite3',ledger.name],
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as writer_lock:
+    writer_lock.stdin.write("BEGIN IMMEDIATE;\n.print ready\n")
+    writer_lock.stdin.flush()
+    try:
+        assert select.select([writer_lock.stdout], [], [], 10)[0], "WAL writer did not start"
+        assert writer_lock.stdout.readline().strip() == 'ready'
+        reject('export', 'busy')
+        assert (snap.read_bytes(), summary.read_bytes()) == previous
+    finally:
+        writer_lock.communicate('ROLLBACK;\n', timeout=10)
+
+for name in ['missing', 'wrong/ledger', 'empty', 'corrupt', 'unrelated', 'spoof', 'future', 'orphan']:
+    path = root/name
+    if name == 'wrong/ledger':
+        path.parent.mkdir()
+    if name == 'empty':
+        path.touch()
+    if name == 'corrupt':
+        path.write_bytes(b'not sqlite')
+    if name == 'orphan':
+        shutil.copyfile(snap, path)
+        with closing(sqlite3.connect(path)) as db:
+            db.execute('pragma foreign_keys=off')
+            db.execute("insert into commits values ('bad','orphan','2000-01-01')")
+            db.commit()
+    if name in ['unrelated', 'spoof', 'future']:
+        if name == 'future':
+            shutil.copyfile(snap, path)
+        with sqlite3.connect(path) as db:
+            db.execute('create table unrelated (x)')
+            db.execute('pragma user_version=' + str(dict(unrelated=0, spoof=1, future=999)[name]))
+    original = path.read_bytes() if path.exists() else None
+    configure(ledger=name)
+    reject('export', 'export|ledger')
+    assert (path.read_bytes() if path.exists() else None) == original
+    assert (snap.read_bytes(), summary.read_bytes()) == previous
+
+configure(ledger='empty %?#.db', sources=[])
+run(binary, 'scan')
+export()
+assert not records(snap)['commits']
+assert json.loads(summary.read_text())['languages'] == []

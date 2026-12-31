@@ -147,7 +147,7 @@ exec 3<>gate
 : > calls
 timeout 60 /tmp/acceptance scan hold "$edit" <gate >active-log 2>&1 &
 active=$!
-for i in {1..200}; do if test -f ready; then break; fi; sleep 0.05; done
+for _ in {1..200}; do if test -f ready; then break; fi; sleep 0.05; done
 test -f ready
 reject normal
 grep -iq busy log

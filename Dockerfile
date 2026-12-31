@@ -4,3 +4,4 @@ RUN cabal user-config init && sed -i 's|http://hackage.haskell.org|https://hacka
 WORKDIR /build
 COPY auditor.cabal cabal.project cabal.project.freeze ./
 RUN mkdir app src test && cabal build all --only-dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends python3=3.9.2-3 python3.9=3.9.2-1 python3.9-minimal=3.9.2-1 libpython3.9-minimal=3.9.2-1 libpython3.9-stdlib=3.9.2-1 && rm -rf /var/lib/apt/lists/*

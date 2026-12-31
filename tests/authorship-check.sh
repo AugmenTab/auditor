@@ -84,7 +84,7 @@ alpha|$last|ai-assisted
 beta|$other|ai-assisted
 EOF
 config ',"ranges":[{"from":"2023-01-02","to":"2023-01-02","mode":"independent"}]'
-for pass in 1 2; do
+for _ in 1 2; do
   missing
   expect_modes 'Unmatched records must have no assignment' <<EOF
 alpha|$start|independent

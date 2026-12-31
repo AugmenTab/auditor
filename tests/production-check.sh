@@ -148,7 +148,7 @@ config interrupted.db
 touch pause
 PATH="$PWD/tools:$PATH" "$bin" scan --config config.json > interrupt.log 2>&1 &
 pid=$!
-for i in {1..400}; do if test -e paused; then break; fi; sleep .05; done
+for _ in {1..400}; do if test -e paused; then break; fi; sleep .05; done
 test -e paused
 kill -KILL "$pid"
 wait "$pid" && exit 1
