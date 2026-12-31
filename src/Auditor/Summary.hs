@@ -1,8 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Auditor.Summary (summaryJSON) where
 
-import Auditor.Language (catalogRevision, ruleVersion)
-import Auditor.Ledger (Ledger)
+import Auditor (SummaryVersion(..))
+import Auditor.Language (black, catalogRevision, ruleVersion)
+import Auditor.Ledger (Ledger, Historical(..), classificationHistory)
 import Auditor.Metrics (LanguageMetrics(..), Metrics(..), fullLedgerMetrics)
 import Data.ByteString.Lazy (ByteString)
 import qualified Data.Map.Strict as Map
@@ -18,7 +19,14 @@ data Summary = Summary
   , definitions :: Definitions
   , classification :: (String, String)
   , coverage :: (Int, String)
+  , provenance :: Maybe Provenance
   , languages :: [(String, LanguageMetrics)]
+  }
+
+data Provenance = Provenance
+  { unknownCommits :: Int
+  , history :: [Historical]
+  , localLanguages :: [(String,String,String)]
   }
 
 data Definitions = Definitions
@@ -27,11 +35,16 @@ data Definitions = Definitions
   , averageDefinition :: String
   }
 
-summaryJSON :: Ledger -> IO ByteString
-summaryJSON ledger = do
+summaryJSON :: SummaryVersion -> Ledger -> IO ByteString
+summaryJSON format ledger = do
+  evidence <- case format of
+    V1 -> pure Nothing
+    V2 -> do
+      (legacy, rows) <- classificationHistory ledger
+      pure (Just (Provenance legacy rows [black]))
   (results, incomplete) <- fullLedgerMetrics ledger
   let summary = Summary
-        { version = 1
+        { version = case format of V1 -> 1; V2 -> 2
         , timezone = "UTC"
         , definitions = Definitions
             "Distinct UTC author dates with nonzero language additions or deletions."
@@ -39,6 +52,7 @@ summaryJSON ledger = do
             "Active days divided by inclusive calendar years, including zero years and counting partial years once."
         , classification = (ruleVersion, catalogRevision)
         , coverage = (length incomplete, "Observed Git activity only. Missing observations do not establish inactivity.")
+        , provenance = evidence
         , languages = Map.toAscList results
         }
   pure (Backend.encode summarySchema summary)
@@ -51,7 +65,31 @@ summarySchema = F.objectNamed "Summary" $
     F.#+ F.required "definitions" definitions definitionsSchema
     F.#+ F.required "classification" classification classificationSchema
     F.#+ F.required "coverage" coverage coverageSchema
+    F.#+ F.optional "provenance" provenance provenanceSchema
     F.#+ F.required "languages" languages (F.list languageSchema)
+
+provenanceSchema :: F.Schema Encoder Provenance
+provenanceSchema = F.objectNamed "Provenance" $
+  F.constructor Provenance
+    F.#+ F.required "unknownCommits" unknownCommits F.int
+    F.#+ F.required "history" history (F.list historicalSchema)
+    F.#+ F.required "localLanguages" localLanguages (F.list localSchema)
+
+historicalSchema :: F.Schema Encoder Historical
+historicalSchema = F.objectNamed "Historical" $
+  F.constructor Historical
+    F.#+ F.required "ruleVersion" historicalRule F.string
+    F.#+ F.optionalNullable F.EmitNull "language" historicalLanguage F.string
+    F.#+ F.required "method" historicalMethod F.string
+    F.#+ F.required "additions" historicalAdded F.int64
+    F.#+ F.required "deletions" historicalDeleted F.int64
+
+localSchema :: F.Schema Encoder (String,String,String)
+localSchema = F.objectNamed "LocalLanguage" $
+  F.constructor (,,)
+    F.#+ F.required "language" (\(name,_,_) -> name) F.string
+    F.#+ F.required "extension" (\(_,ext,_) -> ext) F.string
+    F.#+ F.required "color" (\(_,_,color) -> color) F.string
 
 definitionsSchema :: F.Schema Encoder Definitions
 definitionsSchema = F.objectNamed "Definitions" $

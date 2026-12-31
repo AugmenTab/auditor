@@ -115,7 +115,7 @@ test -s diffs
 grep -Eiq 'unresolved|unclassified|unknown' log
 grep -Eiq '(unresolved|unclassified|unknown)[^0-9]*3([^0-9]|$)|(^|[^0-9])3[^0-9]*(unresolved|unclassified|unknown)' log
 grep -Eiq 'skip|excluded' log
-grep -F 'auditor-1/' log
+grep -F 'auditor-2/' log
 grep -Ei 'local' log
 grep -Ei 'merge' log
 cat > expected <<'ROWS'

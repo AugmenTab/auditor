@@ -1,6 +1,8 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Main where
 
+import Auditor.Config (Mode(..))
+import Auditor.Language (Observation(..), Method(..))
 import Auditor.Ledger
 import Control.Exception (SomeException, bracket, displayException, try)
 import Control.Monad (unless, void)
@@ -43,7 +45,7 @@ version = raw $ \db -> do
 rowCounts :: IO [Int]
 rowCounts = raw $ \db -> mapM (\q -> do
   [SQL.Only n] <- SQL.query_ db q
-  pure n) ["SELECT count(*) FROM commits", "SELECT count(*) FROM language_counts", "SELECT count(*) FROM technology_evidence"]
+  pure n) ["SELECT count(*) FROM commits", "SELECT count(*) FROM language_counts", "SELECT count(*) FROM classifications"]
 
 a, b, c :: String
 a = replicate 40 'a'
@@ -51,15 +53,20 @@ b = replicate 40 'b'
 c = replicate 40 'c'
 
 first, older, separate, emptyActivity :: Activity
-first = Activity "sourceA" a (fromGregorian 2025 2 1) [("Haskell",9,2)] [("WAI","direct"),("WAI","file"),("WAI","project")]
-older = Activity "sourceA" b (fromGregorian 2019 12 31) [("Haskell",0,4)] [("Warp","direct")]
-separate = Activity "sourceB" a (fromGregorian 2025 2 1) [("HTML",3,0)] [("HTMX","file")]
-emptyActivity = Activity "sourceA" c (fromGregorian 2020 1 1) [] []
+first = Activity "sourceA" a (fromGregorian 2025 2 1) "fixture" [Observation (Just "Haskell") 9 2 Extension]
+older = Activity "sourceA" b (fromGregorian 2019 12 31) "fixture" [Observation (Just "Haskell") 0 4 Extension]
+separate = Activity "sourceB" a (fromGregorian 2025 2 1) "fixture" [Observation (Just "HTML") 3 0 Extension]
+emptyActivity = Activity "sourceA" c (fromGregorian 2020 1 1) "fixture" []
 
 verify :: Ledger -> [Activity] -> IO ()
 verify db expected = do
-  actual <- activities db
-  check ("unexpected ledger activities: " ++ show actual) (length actual == length expected && all (`elem` actual) expected)
+  actual <- classificationHistory db
+  let rows = [Historical "fixture" lang "extension" plus minus
+             | activity <- expected, Observation lang plus minus _ <- observations activity]
+  check ("unexpected ledger classifications: " ++ show actual)
+    (fst actual == 0 && length (snd actual) == length rows && all (`elem` snd actual) rows)
+  mapM_ (\activity -> completed db (activitySource activity) (activityToken activity)
+                   >>= check "missing expected completion") expected
 
 writeOne :: Ledger -> Activity -> IO ()
 writeOne db activity = atomic db (recordCommit db activity)
@@ -88,7 +95,7 @@ main = do
     completed db "sourceA" b >>= check "completion not visible inside transaction"
     verify db [first,older]
     fail "interrupted" :: IO ()
-  rowCounts >>= check "failed transaction left partial rows" . (== [1,1,3])
+  rowCounts >>= check "failed transaction left partial rows" . (== [1,1,1])
   withLedger path Export $ \db -> do
     verify db [first]
     completed db "sourceA" b >>= check "failed commit marked complete" . not
@@ -97,12 +104,12 @@ main = do
     writeOne db separate
     writeOne db emptyActivity
     writeOne db first
-    writeOne db (Activity "sourceA" a (fromGregorian 2025 2 1) [("Haskell",999,999)] [])
+    writeOne db (Activity "sourceA" a (fromGregorian 2025 2 1) "fixture" [Observation (Just "Haskell") 999 999 Extension])
     completed db "sourceA" c >>= check "empty activity was not completed"
-    setDeclaration db "sourceA" a "independent"
+    setDeclaration db "sourceA" a Independent
     setScanStatus db "sourceA" "complete"
     verify db [first,older,separate,emptyActivity]
-  rowCounts >>= check "duplicate or missing persisted rows" . (== [4,3,5])
+  rowCounts >>= check "duplicate or missing persisted rows" . (== [4,3,3])
   withLedger path Export $ \db -> do
     verify db [first,older,separate,emptyActivity]
     declarations db >>= check "declaration lost" . elem ("sourceA",a,"independent")
@@ -112,7 +119,7 @@ main = do
   raw $ \db -> SQL.execute_ db "PRAGMA user_version = 2147483647"
   expectFailure "version" (withLedger path Scan (const (pure ())))
   version >>= check "future schema version overwritten" . (== 2147483647)
-  rowCounts >>= check "future schema was reset" . (== [4,3,5])
+  rowCounts >>= check "future schema was reset" . (== [4,3,3])
   raw $ \db -> SQL.execute_ db (fromStringQuery initial)
   withLedger path Export $ \db -> verify db [first,older,separate,emptyActivity]
   where

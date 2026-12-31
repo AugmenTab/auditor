@@ -3,7 +3,7 @@ module Main where
 import Auditor.Changes (Change(..), extractChanges)
 import Auditor.Config (loadConfig)
 import Auditor.History (enumerateHistory)
-import Auditor.Ledger (Operation(..), activities, withLedger)
+import Auditor.Ledger (Operation(..), completedTokens, withLedger)
 import Control.Monad (unless, forM_)
 import qualified Data.ByteString.Char8 as B
 import Data.List (sort)
@@ -57,5 +57,5 @@ main = do
       expect "Side branch" side [text Nothing (Just "side") (1,0) Nothing (Just "side text\n") ["side text"] []]
       expect "Merge stats must be omitted" merge []
       incomplete (replicate 40 'a')
-    rows <- activities ledger
+    rows <- completedTokens ledger "one"
     unless (null rows) (fail "Extraction persisted activity")

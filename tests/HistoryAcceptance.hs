@@ -2,8 +2,9 @@ module Main where
 
 import Auditor.Config (loadConfig)
 import Auditor.History (enumerateHistory)
-import Auditor.Ledger (Activity(..), Operation(..), activities, recordCommit, withLedger)
+import Auditor.Ledger (Activity(..), Operation(..), completedTokens, recordCommit, withLedger)
 import Control.Monad (unless, void)
+import qualified Data.Set as Set
 import Data.List (sort)
 import Data.Time (Day)
 import System.Environment (getArgs)
@@ -20,7 +21,7 @@ main = do
       ordinary = [(root,early),(local,late),(remote,old)]
       rows pairs = [(s,h,d) | s <- ["one","two"], (h,d) <- pairs]
       shallow = [("thin",local,late)]
-      seeded = Activity "one" root early [] []
+      seeded = Activity "one" root early "test" []
   withLedger (zone ++ ".sqlite") Scan $ \ledger -> do
     let run mode expected = do
           config <- loadConfig (mode ++ ".json") >>= either fail pure
@@ -32,10 +33,10 @@ main = do
     run "off" (rows ordinary ++ shallow)
     run "names" (rows [(name,early)])
     run "on" (rows (ordinary ++ [(co,late)]) ++ shallow)
-    check "enumeration must not mark completion" [] =<< activities ledger
+    check "enumeration must not mark completion" mempty =<< completedTokens ledger "one"
     void (recordCommit ledger seeded)
     run "off" (filter (/= ("one",root,early)) (rows ordinary ++ shallow))
-    check "retain completed activity" [seeded] =<< activities ledger
+    check "retain completed activity" (Set.singleton root) =<< completedTokens ledger "one"
   where
     unique [] = []
     unique (x:xs) = x : unique (filter (/= x) xs)

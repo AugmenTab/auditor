@@ -3,6 +3,7 @@ module Main where
 import Auditor.Config (loadConfig, ledgerPath)
 import Auditor.Changes (extractChanges)
 import Auditor.Ledger (withLedger, Operation(..))
+import Auditor.Language (Observation(..), Method(..))
 import Auditor.Scan (scanWith, scan, Detection(..))
 import Control.Exception (AsyncException(UserInterrupt), throwIO, try)
 import Control.Monad (unless, when)
@@ -30,9 +31,8 @@ main = do
       detect oid changes = do
         unless (not (null changes)) (fail "fixture changes missing")
         let missing part = mode == part && oid == target
-            counts = if missing "language" then Nothing else Just [("Haskell",3,1)]
-            evidence = if missing "technology" then Nothing else Just [("Orville","direct")]
-        pure $ if missing "unknown" then Detection (Just []) (Just []) else Detection counts evidence
+        pure $ if missing "language" then Failed else Detected "fixture"
+          [Observation (Just "Haskell") 3 1 Extension | not (missing "unknown")]
       report (code,msg) = do
         putStrLn msg
         hFlush stdout

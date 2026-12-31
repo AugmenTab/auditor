@@ -2,7 +2,7 @@
 module Main where
 import Auditor.Changes (Change(..), extractChanges)
 import Auditor.Config (Config, loadConfig)
-import Auditor.Language (classifyChanges, catalogRevision, ruleVersion)
+import Auditor.Language (Observation(..), methodName, classifyChanges, catalogRevision, ruleVersion)
 import Control.Monad (unless, forM_)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isHexDigit, isSpace)
@@ -12,7 +12,8 @@ import System.Environment (getArgs)
 -- Each tuple is (language, additions, deletions, method, rule version).
 type Row = (Maybe String, Int, Int, String, String)
 classify :: Config -> [Change] -> Either String [Row]
-classify = classifyChanges
+classify cfg changes = map asRow <$> classifyChanges cfg changes
+  where asRow (Observation lang a d m) = (lang,fromIntegral a,fromIntegral d,methodName m,ruleVersion)
 
 check :: String -> Bool -> IO ()
 check label ok = unless ok (fail label)

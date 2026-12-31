@@ -1,10 +1,11 @@
-module Auditor.Language (classifyChanges, catalogRevision, ruleVersion) where
+module Auditor.Language (Observation(..), Method(..), methodName, black, classifyChanges, catalogRevision, ruleVersion) where
 
 import Auditor.Changes (Change(..))
 import Auditor.Config (Config, excluded, languageOverride)
 import Auditor.Linguist.Catalog (catalog, catalogRevision)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlpha, isSpace, toLower)
+import Data.Int (Int64)
 import Data.List (intersect, isPrefixOf, nub, stripPrefix, tails)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
@@ -14,11 +15,26 @@ import Data.Text.Encoding.Error (lenientDecode)
 import System.FilePath (takeFileName)
 
 ruleVersion :: String
-ruleVersion = "auditor-1/" ++ catalogRevision
+ruleVersion = "auditor-2/" ++ catalogRevision
 
-type Row = (Maybe String, Int, Int, String, String)
+-- Local additions stay independent of the generated Linguist catalog.
+black :: (String, String, String)
+black = ("Black", ".blk", "#000000")
 
-classifyChanges :: Config -> [Change] -> Either String [Row]
+data Method = Filename | Extension | Shebang | Modeline | Syntax | Override | Unclassified
+  deriving (Eq, Ord, Show)
+
+methodName :: Method -> String
+methodName = map toLower . show
+
+data Observation = Observation
+  { observedLanguage :: Maybe String
+  , addedLines :: Int64
+  , removedLines :: Int64
+  , method :: Method
+  } deriving (Eq, Ord, Show)
+
+classifyChanges :: Config -> [Change] -> Either String [Observation]
 classifyChanges config = fmap concat . traverse classify
   where
     classify (Change _ _ Nothing _ _ _ _) = Right []
@@ -31,11 +47,12 @@ classifyChanges config = fmap concat . traverse classify
       | otherwise = case content of
           Nothing -> Left "Missing historical blob"
           Just body -> Right [case decodePath raw >>= languageOverride config of
-            Just lang -> (Just lang,a,d,"override",ruleVersion)
+            Just lang -> observation (Just lang) Override
             Nothing -> case detect (takeFileName path) body of
-              Just (lang,method) -> (Just lang,a,d,method,ruleVersion)
-              Nothing -> (Nothing,a,d,"unclassified",ruleVersion)]
+              Just (lang,origin) -> observation (Just lang) origin
+              Nothing -> observation Nothing Unclassified]
       where
+        observation lang = Observation lang (fromIntegral a) (fromIntegral d)
         -- Only catalog detection tolerates malformed bytes. Configuration
         -- requires exact UTF-8 matches, independently for each exclusion.
         decodePath = either (const Nothing) (Just . T.unpack) . decodeUtf8'
@@ -45,7 +62,8 @@ type Index = Map.Map String [String]
 
 filenames, extensions, modes, interpreters :: Index
 filenames = index [(f,l) | (l,fs,_,_,_) <- catalog, f <- fs]
-extensions = index [(e,l) | (l,_,es,_,_) <- catalog, e <- es]
+extensions = index $ (suffix,name) : [(e,l) | (l,_,es,_,_) <- catalog, e <- es]
+  where (name,suffix,_) = black
 modes = index [(map toLower m,l) | (l,_,_,ms,_) <- catalog, m <- l:ms]
 interpreters = index [(i,l) | (l,_,_,_,is) <- catalog, i <- is]
 
@@ -58,7 +76,7 @@ unique xs = case nub xs of
   _ -> Nothing
 
 -- Prefer a literal filename, then the longest known compound suffix.
-detect :: String -> B.ByteString -> Maybe (String,String)
+detect :: String -> B.ByteString -> Maybe (String,Method)
 detect name body = case hints of
   [] -> Nothing
   (initial,origin):rest -> do
@@ -71,15 +89,15 @@ detect name body = case hints of
     pure (lang,chosen)
   where
     suffixes = filter (isPrefixOf ".") (tails name)
-    (method,candidates) = case Map.lookup name filenames of
-      Just ls -> ("filename",ls)
-      Nothing -> ("extension",fromMaybe [] (listToMaybe (mapMaybe (`Map.lookup` extensions) suffixes)))
+    (pathMethod,candidates) = case Map.lookup name filenames of
+      Just ls -> (Filename,ls)
+      Nothing -> (Extension,fromMaybe [] (listToMaybe (mapMaybe (`Map.lookup` extensions) suffixes)))
     source = B.unpack body
     lsBody = B.lines body
     edges = map B.unpack (take 5 lsBody ++ take 5 (reverse lsBody))
-    hints = [(candidates,method) | not (null candidates)] ++
-            [(l,"shebang") | Just l <- [listToMaybe lsBody >>= shebang . B.unpack]] ++
-            [(l,"modeline") | line <- edges, l <- modelines line] ++
+    hints = [(candidates,pathMethod) | not (null candidates)] ++
+            [(l,Shebang) | Just l <- [listToMaybe lsBody >>= shebang . B.unpack]] ++
+            [(l,Modeline) | line <- edges, l <- modelines line] ++
             [([l],m) | (l,m) <- syntax candidates source]
 
 shebang :: String -> Maybe [String]
@@ -108,13 +126,13 @@ modelines raw = mapMaybe (`Map.lookup` modes) (emacs ++ vim)
            option <- words (map (\c -> if c == ':' then ' ' else c) options),
            key <- ["ft=","filetype=","syntax="], Just m <- [stripPrefix key option]]
 
-syntax :: [String] -> String -> [(String,String)]
+syntax :: [String] -> String -> [(String,Method)]
 syntax candidates source
   | "Mercury" `elem` candidates && "Objective-C" `elem` candidates =
-      [("Mercury","syntax") | any mercury code] ++ [("Objective-C","syntax") | any objc code]
+      [("Mercury",Syntax) | any mercury code] ++ [("Objective-C",Syntax) | any objc code]
   -- Validate the .rs extension against a function declaration because
   -- Linguist also lists RenderScript and XML for this suffix.
-  | "Rust" `elem` candidates && length candidates > 1 = [("Rust","extension") | any rust code]
+  | "Rust" `elem` candidates && length candidates > 1 = [("Rust",Extension) | any rust code]
   | otherwise = []
   where
     code = map (dropWhile isSpace) (lines (active source))

@@ -1,20 +1,18 @@
 module Auditor.Scan (Detection(..), scan, scanWith) where
 
 import Auditor.Changes (Change(..), extractNonMerge)
-import Auditor.Config (Config, Mode(..), ledgerPath, modeOn, sourcePaths)
-import Auditor.History (sourceCoverage, HistoryIssue(..))
-import Auditor.Language (classifyChanges, ruleVersion)
+import Auditor.Config (Config, ledgerPath, modeOn, sourcePaths)
+import Auditor.History (sourceCoverage, Pending(..), HistoryIssue(..))
+import Auditor.Language (classifyChanges, ruleVersion, Observation(..))
 import Data.IORef
 import Data.List (nub)
-import qualified Data.Map.Strict as Map
 import Auditor.Ledger
 import Control.Exception (SomeAsyncException, SomeException, catchJust, fromException)
 import Control.Monad (forM, when)
-import Data.Int (Int64)
 import qualified Database.SQLite.Simple as SQL
 
 -- Nothing means unavailable or unfinished. Just [] is a complete result.
-data Detection = Detection (Maybe [(String, Int64, Int64)]) (Maybe [(String, String)])
+data Detection = Failed | Detected { detectedRule :: String, detectedRows :: [Observation] }
 
 data Coverage = Coverage !Integer !Int !Int
 
@@ -31,21 +29,16 @@ scan config = do
 
   where
     detect coverage _ changes = case classifyChanges config changes of
-      Left _ -> pure (Detection Nothing Nothing)
+      Left _ -> pure (Failed)
       Right rows -> do
         -- Classification returns one row per non-excluded changed side,
         -- including a row for each inconclusive result.
         let sides = length [n | Change _ _ (Just (a,d)) _ _ _ _ <- changes, n <- [a,d], n > 0]
             binary = length [() | Change _ _ Nothing _ _ _ _ <- changes]
-            unknown = sum [toInteger a + toInteger d | (Nothing,a,d,_,_) <- rows]
+            unknown = sum [toInteger a + toInteger d | Observation Nothing a d _ <- rows]
         modifyIORef' coverage $ \(Coverage linesSeen skipped excluded) ->
           Coverage (linesSeen + unknown) (skipped + binary) (excluded + sides - length rows)
-        pure (Detection (Just (counts rows)) (Just []))
-    counts rows = [(lang,a,d) | (lang,(a,d)) <- Map.toList totals]
-      where
-        totals = Map.fromListWith add
-          [(lang,(fromIntegral a,fromIntegral d)) | (Just lang,a,d,_,_) <- rows]
-        add (a,d) (b,e) = (a+b,d+e)
+        pure (Detected ruleVersion rows)
 
 scanWith :: Config -> (FilePath -> String -> IO (Either String [Change]))
          -> (String -> [Change] -> IO Detection) -> IO (Int, String)
@@ -60,20 +53,20 @@ coordinate config extract detect = catchJust synchronous run failure
         -- An interruption must not leave an earlier success as current coverage.
         setScanStatus ledger source "incomplete"
         (pending, issues) <- sourceCoverage False config ledger source paths
-        outcomes <- forM pending $ \(path, token, day) -> isolate $ do
-          changes <- extract path token
+        outcomes <- forM pending $ \(Pending token day aliases) -> isolate $ do
+          changes <- tryAliases token aliases
           case changes of
             Left _ -> pure ["Historical object or diff unavailable. Restore missing objects locally."]
             Right Nothing -> pure []
             Right (Just inputs) -> do
               result <- detect token inputs
               case result of
-                Detection (Just counts) (Just evidence) -> do
-                  recordCommit ledger (Activity source token day counts evidence)
+                Detected version rows -> do
+                  recordCommit ledger (Activity source token day version rows)
                   pure []
                 _ -> pure ["Classification failed. Check historical blobs and language rules."]
         -- Stored days remain authoritative even when the source is missing.
-        reconcileDeclarations ledger source (fmap modeName . modeOn config source)
+        reconcileDeclarations ledger source (modeOn config source)
         let problems = map describe issues ++ concat outcomes
         when (null problems) (setScanStatus ledger source "complete")
         pure problems
@@ -81,8 +74,12 @@ coordinate config extract detect = catchJust synchronous run failure
         [] -> (0, "Scan complete")
         problems -> (1, unwords (["Scan incomplete."] ++ problems ++ ["Retry after repair."]))
 
-    modeName Independent = "independent"
-    modeName AIAssisted = "ai-assisted"
+    tryAliases _ [] = pure (Left "No available clone")
+    tryAliases token (path:rest) = do
+      result <- extract path token
+      case result of
+        Left _ -> tryAliases token rest
+        Right _ -> pure result
 
     describe MissingSource = "Source unavailable. Check configured repository paths and permissions."
     describe Shallow = "Shallow history. Provide a complete local clone."

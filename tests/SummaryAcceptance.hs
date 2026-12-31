@@ -1,6 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Main where
 
+import Auditor.Config (Mode(..))
+import Auditor.Language (Observation(..), Method(..))
+import Auditor (SummaryVersion(V1))
 import Auditor.Ledger
 import Auditor.Language (ruleVersion, catalogRevision)
 import Auditor.Summary (summaryJSON)
@@ -11,7 +14,7 @@ import qualified Data.ByteString.Char8 as B
 import Data.Time (fromGregorian)
 
 summary :: Ledger -> IO BL.ByteString
-summary = summaryJSON
+summary = summaryJSON V1
 
 root :: Int -> [Value] -> Value
 root gaps rows = object
@@ -65,14 +68,14 @@ main = do
       rows = [language "Rust" six empty empty six, language label total (first 5000000000 1) (first 3 2) (lastDay 0 7)]
   withLedger file Scan $ \l -> do
     verify l (root 0 [])
-    let put s t date counts = recordCommit l (Activity s t date counts [])
+    let put s t date counts = recordCommit l (Activity s t date "fixture" [Observation (Just lName) x y Extension | (lName,x,y) <- counts])
     put project token a [(label,5000000000,1)]
     put project token a [(label,5000000000,1)]
     put "PrivateOther" token a [(label,3,2)]
     put project "delete" b [(label,0,7)]
     put project "zero" (day 2010 1 1) [("Zero",0,0),(label,0,0)]
-    setDeclaration l project token "independent"
-    setDeclaration l "PrivateOther" token "ai-assisted"
+    setDeclaration l project token Independent
+    setDeclaration l "PrivateOther" token AIAssisted
     forM_ ([day 2021 6 n | n <- [7..11]] ++ [day 2026 3 n | n <- [1..25]]) $ \date ->
       put project (show date) date [("Rust",1,0)]
     setScanStatus l project "incomplete"

@@ -21,10 +21,10 @@ main = do
     CLI.Scan -> do
       (code, report) <- scan config
       if code == 0 then putStrLn report else die report
-    CLI.Export -> exportLedger config >>= either die pure
+    CLI.Export version -> exportLedger version config >>= either die pure
 
-exportLedger :: Config -> IO (Either String ())
-exportLedger config = run `catch` databaseFailure `catch` outputFailure
+exportLedger :: CLI.SummaryVersion -> Config -> IO (Either String ())
+exportLedger version config = run `catch` databaseFailure `catch` outputFailure
   where
     snapshot = "snapshot.sqlite"
     summary = "summary.json"
@@ -44,14 +44,14 @@ exportLedger config = run `catch` databaseFailure `catch` outputFailure
       else do
         stage summary $ \json -> stage snapshot $ \db -> do
           backup ledger db
-          summaryJSON ledger >>= Bytes.writeFile json
+          summaryJSON version ledger >>= Bytes.writeFile json
         pure (Right ())
     databaseFailure err
       | SQL.sqlError err `elem` [SQL.ErrorBusy, SQL.ErrorLocked] =
           pure (Left "Ledger busy. Retry after the active operation finishes.")
       | otherwise = pure (Left "Export failed. Check the ledger and available snapshot space.")
     outputFailure :: IOException -> IO (Either String ())
-    outputFailure _ = pure (Left "Export failed. Check snapshot.sqlite and summary.json destinations, permissions and free space.")
+    outputFailure _ = pure (Left "Export failed. Check the ledger, snapshot.sqlite and summary.json destinations, permissions and free space.")
 
 -- Keep temporary files private and on the same filesystem as their destinations.
 stage :: FilePath -> (FilePath -> IO ()) -> IO ()

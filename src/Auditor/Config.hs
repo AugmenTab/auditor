@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Auditor.Config
-  ( Config, Mode(..), loadConfig, ledgerPath, sourcePaths, authorNames
+  ( Config, Mode(..), modeName, validEmail, loadConfig, ledgerPath, sourcePaths, authorNames
   , authorEmails, coAuthors, excluded, languageOverride, modeOn ) where
 
 import Control.Applicative ((<|>))
@@ -16,7 +16,12 @@ import System.Directory (makeAbsolute)
 import System.FilePath ((</>), joinPath, splitDirectories, takeDirectory)
 import System.IO.Error (tryIOError)
 
-data Mode = Independent | AIAssisted deriving (Eq, Show)
+data Mode = Independent | AIAssisted deriving (Eq, Ord, Show)
+
+modeName :: Mode -> String
+modeName Independent = "independent"
+modeName AIAssisted = "ai-assisted"
+
 data Range = Range Day Day Mode
 data Source = Source String [FilePath] (Maybe Mode) [Range]
 data Config = Config

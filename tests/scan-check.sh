@@ -39,7 +39,7 @@ config() {
 }
 query() { sqlite3 "$db" "$1"; }
 dump() {
-  query 'SELECT * FROM commits ORDER BY source,token; SELECT * FROM language_counts ORDER BY source,token,language; SELECT * FROM technology_evidence ORDER BY source,token,technology,kind;'
+  query 'SELECT * FROM commits ORDER BY source,token; SELECT * FROM language_counts ORDER BY source,token,language; SELECT * FROM classifications ORDER BY source,token,language,method;'
 }
 check_calls() {
   printf '%s\n' "$@" | sed '/^$/d' | sort > expected
@@ -61,12 +61,12 @@ reject() {
   if grep -Eiq "PRIVATE|$root|$edit|$old|$blob" log; then echo 'private diagnostic leaked'; exit 1; fi
 }
 absent() {
-  for table in commits language_counts technology_evidence; do
+  for table in commits language_counts classifications; do
     test "$(query "SELECT count(*) FROM $table WHERE token='$1'")" = 0
   done
 }
 size() {
-  for table in commits language_counts technology_evidence; do
+  for table in commits language_counts classifications; do
     test "$(query "SELECT count(*) FROM $table")" = "$1"
   done
 }
@@ -83,7 +83,7 @@ check_calls "$old"
 size 3
 test "$(query "SELECT day FROM commits WHERE token='$old'")" = 2001-02-03
 test "$(query "SELECT count(*) FROM language_counts WHERE language='Haskell' AND additions=3 AND deletions=1")" = 3
-test "$(query "SELECT count(*) FROM technology_evidence WHERE technology='Orville' AND kind='direct'")" = 3
+test "$(query "SELECT count(*) FROM classifications WHERE method='extension'")" = 3
 config reference.db
 run normal
 check_calls "$root" "$edit" "$old"
@@ -101,7 +101,7 @@ compare
 config write.db
 # Initialize an empty schema through the scan lock.
 run initialize
-query "CREATE TRIGGER reject_evidence BEFORE INSERT ON technology_evidence WHEN NEW.token='$edit' BEGIN SELECT RAISE(ABORT,'PRIVATE-ERROR'); END;"
+query "CREATE TRIGGER reject_evidence BEFORE INSERT ON classifications WHEN NEW.token='$edit' BEGIN SELECT RAISE(ABORT,'PRIVATE-ERROR'); END;"
 reject normal
 absent "$edit"
 size 2
@@ -109,7 +109,7 @@ query 'DROP TRIGGER reject_evidence'
 run normal
 check_calls "$edit"
 compare
-for mode in language technology error; do
+for mode in language error; do
   config "$mode.db"
   reject "$mode"
   absent "$edit"
@@ -122,7 +122,7 @@ config unknown.db
 run unknown
 test "$(query 'SELECT count(*) FROM commits')" = 3
 test "$(query "SELECT count(*) FROM language_counts WHERE token='$edit'")" = 0
-test "$(query "SELECT count(*) FROM technology_evidence WHERE token='$edit'")" = 0
+test "$(query "SELECT count(*) FROM classifications WHERE token='$edit'")" = 0
 run normal
 check_calls
 config production.db

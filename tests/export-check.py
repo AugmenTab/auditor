@@ -30,9 +30,9 @@ def reject(command, pattern):
 def records(path):
     with sqlite3.connect(f'file:{path}?mode=ro',uri=True) as db:
         assert db.execute('pragma integrity_check').fetchall() == [('ok',)]
-        assert db.execute('pragma user_version').fetchone() == (1,)
+        assert db.execute('pragma user_version').fetchone() == (2,)
         assert not db.execute('pragma foreign_key_check').fetchall()
-        return {t:sorted(db.execute('select * from '+t).fetchall()) for t in ['sources','commits','language_counts','declarations']}
+        return {t:sorted(db.execute('select * from '+t).fetchall()) for t in ['sources','commits','language_counts','declarations','classification_runs','classifications']}
 
 run('bash','-euc', '''git init -q -b main PrivateRepo
 cd PrivateRepo

@@ -5,6 +5,7 @@ module Auditor.Ledger.Schema where
 import Control.Monad (unless)
 import Data.Int (Int64)
 import Data.Text (Text)
+import qualified Data.Text as Text
 import Data.Time (Day)
 import Database.Beam
 import Database.Beam.Sqlite (Sqlite)
@@ -63,11 +64,38 @@ instance Table DeclarationT where
   data PrimaryKey DeclarationT f = DeclarationKey (C f Text) (C f Text) deriving (Generic, Beamable)
   primaryKey = DeclarationKey <$> declarationSource <*> declarationToken
 
+data RunT f = Run
+  { runSource :: C f Text
+  , runToken :: C f Text
+  , runRule :: C f Text
+  } deriving (Generic, Beamable)
+
+instance Table RunT where
+  data PrimaryKey RunT f = RunKey (C f Text) (C f Text) deriving (Generic, Beamable)
+  primaryKey = RunKey <$> runSource <*> runToken
+
+data ClassificationT f = Classification
+  { classificationSource :: C f Text
+  , classificationToken :: C f Text
+  , classificationLanguage :: C f Text
+  , classificationMethod :: C f Text
+  , classificationAdditions :: C f Int64
+  , classificationDeletions :: C f Int64
+  } deriving (Generic, Beamable)
+
+instance Table ClassificationT where
+  data PrimaryKey ClassificationT f = ClassificationKey (C f Text) (C f Text) (C f Text) (C f Text)
+    deriving (Generic, Beamable)
+  primaryKey = ClassificationKey <$> classificationSource <*> classificationToken
+                                 <*> classificationLanguage <*> classificationMethod
+
 data LedgerDb f = LedgerDb
   { dbSources :: f (TableEntity SourceT)
   , dbCommits :: f (TableEntity CommitT)
   , dbLanguageCounts :: f (TableEntity CountT)
   , dbTechnologyEvidence :: f (TableEntity EvidenceT)
+  , dbClassificationRuns :: f (TableEntity RunT)
+  , dbClassifications :: f (TableEntity ClassificationT)
   , dbDeclarations :: f (TableEntity DeclarationT)
   } deriving (Generic, Database Sqlite)
 
@@ -81,9 +109,10 @@ migrate conn = do
   case version :: Int of
     0 -> do
       [SQL.Only objects] <- SQL.query_ conn "SELECT count(*) FROM sqlite_master"
-      if (objects :: Int) == 0 then mapM_ (SQL.execute_ conn) versionOne
+      if (objects :: Int) == 0 then mapM_ (SQL.execute_ conn) (versionOne ++ versionTwo)
         else fail "Unsupported ledger version 0 in nonempty database"
-    1 -> checkTables conn versionOne
+    1 -> checkTables conn versionOne >> mapM_ (SQL.execute_ conn) versionTwo
+    2 -> checkTables conn (versionOne ++ versionTwo)
     _ -> fail ("Unsupported ledger version " ++ show version)
 
 -- Match the table definitions shipped by Auditor. A user_version alone is
@@ -91,7 +120,7 @@ migrate conn = do
 checkTables :: SQL.Connection -> [SQL.Query] -> IO ()
 checkTables conn ddl = do
   tables <- SQL.query_ conn "SELECT sql FROM sqlite_master WHERE type='table'"
-  let expected = [SQL.Only statement | SQL.Query statement <- init ddl]
+  let expected = [SQL.Only statement | SQL.Query statement <- ddl, "CREATE TABLE" `Text.isPrefixOf` statement]
   unless (all (`elem` tables) expected) (fail "Invalid Auditor schema")
 
 validateExport :: SQL.Connection -> IO ()
@@ -99,6 +128,7 @@ validateExport conn = do
   [SQL.Only version] <- SQL.query_ conn "PRAGMA user_version"
   case version :: Int of
     1 -> checkTables conn versionOne
+    2 -> checkTables conn (versionOne ++ versionTwo)
     _ -> fail "Unsupported ledger version"
   integrity <- SQL.query_ conn "PRAGMA integrity_check" :: IO [SQL.Only String]
   violations <- SQL.query_ conn "SELECT count(*) FROM pragma_foreign_key_check" :: IO [SQL.Only Int]
@@ -118,4 +148,18 @@ versionOne =
   , "CREATE TABLE declarations (source TEXT NOT NULL, token TEXT NOT NULL, mode TEXT NOT NULL,\
     \ PRIMARY KEY(source,token), FOREIGN KEY(source,token) REFERENCES commits(source,token))"
   , "PRAGMA user_version = 1"
+  ]
+
+-- Missing run rows mean legacy commits with unknown evidence. A new commit
+-- gets a run even when every side was binary, excluded or unchanged.
+versionTwo :: [SQL.Query]
+versionTwo =
+  [ "CREATE TABLE classification_runs (source TEXT NOT NULL, token TEXT NOT NULL, rule TEXT NOT NULL,\
+    \ PRIMARY KEY(source,token), FOREIGN KEY(source,token) REFERENCES commits(source,token)) WITHOUT ROWID"
+  , "CREATE TABLE classifications (source TEXT NOT NULL, token TEXT NOT NULL, language TEXT NOT NULL,\
+    \ method TEXT NOT NULL CHECK(method IN ('filename','extension','shebang','modeline','syntax','override','unclassified')),\
+    \ additions INTEGER NOT NULL CHECK(additions >= 0), deletions INTEGER NOT NULL CHECK(deletions >= 0),\
+    \ CHECK((language='')=(method='unclassified')), PRIMARY KEY(source,token,language,method),\
+    \ FOREIGN KEY(source,token) REFERENCES classification_runs(source,token)) WITHOUT ROWID"
+  , "PRAGMA user_version = 2"
   ]

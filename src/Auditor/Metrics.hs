@@ -1,6 +1,7 @@
 module Auditor.Metrics (Metrics(..), LanguageMetrics(..), fullLedgerMetrics) where
 
-import Auditor.Ledger (Activity(..), Ledger, activities, declarations, scanStatuses)
+import Auditor.Config (Mode(..))
+import Auditor.Ledger (Ledger, foldDaily, scanStatuses)
 import Data.Int (Int64)
 import Data.List (foldl')
 import qualified Data.Map.Strict as Map
@@ -47,17 +48,14 @@ summarize (Totals days added removed)
 
 fullLedgerMetrics :: Ledger -> IO (Map.Map String LanguageMetrics, [String])
 fullLedgerMetrics ledger = do
-  records <- activities ledger
-  labels <- declarations ledger
+  totals <- foldDaily ledger Map.empty collect
   statuses <- scanStatuses ledger
-  let modes = Map.fromList [((s,t),mode) | (s,t,mode) <- labels]
-      totals = Map.fromListWith (Map.unionWith combine)
-        [(language, Map.singleton mode (Totals (Set.singleton day) a d))
-        | Activity s t day rows _ <- records
-        , let mode = Map.findWithDefault "unassigned" (s,t) modes
-        , (language,a,d) <- rows, a /= 0 || d /= 0]
-      report groups =
-        let group key = summarize (Map.findWithDefault empty key groups)
-        in LanguageMetrics (summarize (foldl' combine empty (Map.elems groups)))
-             (group "independent") (group "ai-assisted") (group "unassigned")
   pure (Map.map report totals, [source | (source,"incomplete") <- statuses])
+  where
+    collect acc language mode day a d =
+      Map.insertWith (Map.unionWith combine) language
+        (Map.singleton mode (Totals (Set.singleton day) a d)) acc
+    report groups =
+      let group key = summarize (Map.findWithDefault empty key groups)
+      in LanguageMetrics (summarize (foldl' combine empty (Map.elems groups)))
+           (group (Just Independent)) (group (Just AIAssisted)) (group Nothing)

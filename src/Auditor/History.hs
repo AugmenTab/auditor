@@ -1,13 +1,14 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Auditor.History (enumerateHistory, enumerateSource, sourceCoverage, HistoryIssue(..)) where
+module Auditor.History (enumerateHistory, Pending(..), sourceCoverage, HistoryIssue(..)) where
 
 import Auditor.Config
 import Auditor.Git (git, gitDirectory)
-import Auditor.Ledger (Ledger, completed)
-import Control.Monad (filterM, forM)
+import Auditor.Ledger (Ledger, completedTokens)
+import Control.Monad (forM)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlphaNum, isAscii, isSpace, toLower)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified Data.Text as T
 import Data.Text.Encoding (decodeUtf8')
 import Data.Time (Day, utctDay)
@@ -22,24 +23,25 @@ type History = (Map.Map String Day, [HistoryIssue])
 enumerateHistory :: Config -> Ledger -> IO ([(String, String, Day)], [String])
 enumerateHistory config ledger = do
   results <- forM (sourcePaths config) $ \(source, paths) -> do
-    (pending, incomplete) <- enumerateSource config ledger source paths
-    pure ([(source, token, day) | (_, token, day) <- pending], [source | incomplete])
+    (pending, issues) <- sourceCoverage True config ledger source paths
+    pure ([(source, token, day) | Pending token day _ <- pending], [source | not (null issues)])
   pure (concatMap fst results, concatMap snd results)
 
--- Keep the originating clone for extraction. Aliases may have different refs.
-enumerateSource :: Config -> Ledger -> String -> [FilePath] -> IO ([(FilePath, String, Day)], Bool)
-enumerateSource config ledger source paths = do
-  (pending, issues) <- sourceCoverage True config ledger source paths
-  pure (pending, not (null issues))
+data Pending = Pending
+  { pendingToken :: String
+  , pendingDay :: Day
+  , candidatePaths :: [FilePath]
+  }
 
-sourceCoverage :: Bool -> Config -> Ledger -> String -> [FilePath] -> IO ([(FilePath, String, Day)], [HistoryIssue])
+sourceCoverage :: Bool -> Config -> Ledger -> String -> [FilePath] -> IO ([Pending], [HistoryIssue])
 sourceCoverage includeMerges config ledger source paths = do
+  done <- completedTokens ledger source
   histories <- forM paths $ \path -> do
     (entries, bad) <- repository includeMerges config path
-    pure (Map.map (\day -> (path, day)) entries, bad)
-  let candidates = Map.toList (Map.unions (map fst histories))
-  pending <- filterM (fmap not . completed ledger source . fst) candidates
-  pure ([(path, token, day) | (token, (path, day)) <- pending], concatMap snd histories)
+    let pending = Map.withoutKeys entries done
+    pure (Map.mapWithKey (\token day -> Pending token day [path]) pending, bad)
+  let combine x y = x {candidatePaths = candidatePaths x ++ candidatePaths y}
+  pure (Map.elems (Map.unionsWith combine (map fst histories)), concatMap snd histories)
 
 repository :: Bool -> Config -> FilePath -> IO History
 repository includeMerges config path = do
@@ -121,19 +123,3 @@ trailers message = case traverse field (unfold block) of
       if blank name || not (isSpace (T.last name)) || T.any (== '>') name
          || not (validEmail address)
         then Nothing else Just (T.unpack (T.strip name), address)
-
--- Keep trailer addresses consistent with the private Auditor.Config validator.
-validEmail :: String -> Bool
-validEmail email = case break (== '@') email of
-  (user, '@':domain) -> length email <= 254 && length user <= 64
-    && dotted (all (\c -> asciiWord c || c `elem` ("!#$%&'*+-/=?^_`{|}~" :: String))) user
-    && dotted label domain
-  _ -> False
-  where
-    asciiWord c = isAscii c && isAlphaNum c
-    label s = length s <= 63 && head s /= '-' && last s /= '-'
-              && all (\c -> asciiWord c || c == '-') s
-    dotted valid s = case break (== '.') s of
-      ([], _) -> False
-      (part, []) -> valid part
-      (part, _:rest) -> valid part && dotted valid rest

@@ -1,4 +1,6 @@
 module Main where
+import Auditor.Config (Mode(..))
+import Auditor.Language (Observation(..), Method(..))
 import Auditor.Ledger
 import Control.Concurrent (threadDelay)
 import System.Directory (doesFileExist)
@@ -12,6 +14,6 @@ main = withLedger "private-ledger.sqlite" Scan $ \ledger -> do
         done <- doesFileExist "release"
         if done then pure () else threadDelay 20000 >> wait
   wait
-  recordCommit ledger (Activity "PrivateProject" "PrivateOwnerToken" (fromGregorian 2023 1 2) [("Owner",2,1)] [])
-  setDeclaration ledger "PrivateProject" "PrivateOwnerToken" "independent"
+  recordCommit ledger (Activity "PrivateProject" "PrivateOwnerToken" (fromGregorian 2023 1 2) "fixture" [Observation (Just "Owner") 2 1 Extension])
+  setDeclaration ledger "PrivateProject" "PrivateOwnerToken" Independent
   setScanStatus ledger "PrivateProject" "complete"

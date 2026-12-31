@@ -1,5 +1,7 @@
 module Main where
 
+import Auditor.Config (Mode(..))
+import Auditor.Language (Observation(..), Method(..))
 import Auditor.Ledger
 import Auditor.Metrics (Metrics(..), LanguageMetrics(..), fullLedgerMetrics)
 import Control.Monad (forM_, unless)
@@ -32,7 +34,7 @@ main = do
       a = d 2021 12 31
       b = d 2022 1 1
       c = d 2022 2 9
-      put l s t day rows = recordCommit l (Activity s t day rows [])
+      put l s t day rows = recordCommit l (Activity s t day "fixture" [Observation (Just lang) x y Extension | (lang,x,y) <- rows])
       allHs = Metrics 3 (Just (a,c)) (Just (3 % 2)) [(2021,1),(2022,2)] 12 10
       independent = Metrics 2 (Just (a,b)) (Just 1) [(2021,1),(2022,1)] 7 5
       ai = one a 2021 3 2
@@ -54,8 +56,8 @@ main = do
     put l "beta" "later" c [("Haskell",2,3)]
     put l "alpha" "rename" (d 2019 4 9) [("Haskell",0,0),("Zero",0,0)]
     put l "beta" "empty" (d 2027 1 1) []
-    forM_ ["root","second","delete"] $ \t -> setDeclaration l "alpha" t "independent"
-    setDeclaration l "beta" "root" "ai-assisted"
+    forM_ ["root","second","delete"] $ \t -> setDeclaration l "alpha" t Independent
+    setDeclaration l "beta" "root" AIAssisted
     forM_ ([d 2021 6 n | n <- [7..11]] ++ [d 2026 3 n | n <- [1..25]]) $ \day ->
       put l "alpha" (show day) day [("Rust",1,0)]
     setScanStatus l "alpha" "complete"
@@ -67,6 +69,6 @@ main = do
     readReport l >>= check "archived activity and coverage" (original,["beta"])
     setScanStatus l "beta" "complete"
     readReport l >>= check "coverage repaired" (original,[])
-    reconcileDeclarations l "beta" (\day -> if day == a then Just "independent" else Nothing)
+    reconcileDeclarations l "beta" (\day -> if day == a then Just Independent else Nothing)
     let combined = Metrics 2 (Just (a,b)) (Just 1) [(2021,1),(2022,1)] 10 7
     readReport l >>= check "relabel retained source without Git" (expected (LanguageMetrics allHs combined empty unknown),[])

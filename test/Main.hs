@@ -1,9 +1,16 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Main (main) where
 
-import Auditor (Command(..), checkBackends, encodeSample, options, querySample)
+import Auditor (Command(..), SummaryVersion(..), options)
 import Auditor.Changes (Change(..), extractChanges)
-import Auditor.Language (classifyChanges, ruleVersion)
+import Auditor.Language (classifyChanges, ruleVersion, Observation(..), Method(..))
+import Data.ByteString.Lazy (ByteString)
+import Data.Int (Int32)
+import Database.Beam (QExpr, runSelectReturningList, select, val_)
+import Database.Beam.Sqlite (Sqlite, runBeamSqlite)
+import Database.SQLite.Simple (withConnection)
+import qualified Fleece.Aeson as Aeson
+import qualified Fleece.Core as Fleece
 import qualified Data.ByteString.Char8 as B
 import Auditor.Config
 import Auditor.History (enumerateHistory)
@@ -36,10 +43,10 @@ main = do
   check "backend round trip" =<< checkBackends
   let parse arg = getParseResult (execParserPure defaultPrefs options [arg])
   check "scan syntax" (parse "scan" == Just (Scan, "auditor.json"))
-  check "export syntax" (parse "export" == Just (Export, "auditor.json"))
+  check "export syntax" (parse "export" == Just (Export V1, "auditor.json"))
   let args = ["export", "--config", "other.json"]
   check "config override" (getParseResult (execParserPure defaultPrefs options args)
-                            == Just (Export, "other.json"))
+                            == Just (Export V1, "other.json"))
   -- Container builds can mount the examples separately from the build tree.
   local <- doesFileExist "examples/auditor.json"
   root <- if local then getCurrentDirectory else pure "/work"
@@ -56,19 +63,19 @@ main = do
   let mercury = ":-\tmodule sample.\n:- interface.\n"
       objc = "@interface\tSample : NSObject\n@end\n"
       comment body = "/*\n" <> body <> "*/\n"
-      language label path body lang method = do
+      language label path body lang origin = do
         let ls = B.lines body
             change = Change Nothing (Just path) (Just (length ls,0)) Nothing (Just body) ls []
-        check label (classifyChanges sample [change] == Right [(lang,length ls,0,method,ruleVersion)])
-      syntaxCase label body lang = language label "sample.m" body (Just lang) "syntax"
-      unresolved label body = language label "sample.m" body Nothing "unclassified"
+        check label (classifyChanges sample [change] == Right [Observation lang (fromIntegral (length ls)) 0 origin])
+      syntaxCase label body lang = language label "sample.m" body (Just lang) Syntax
+      unresolved label body = language label "sample.m" body Nothing Unclassified
   unresolved "comment alone" (comment objc)
   unresolved "MATLAB block comment" ("%{\n" <> objc <> "%}\n")
   unresolved "incidental ex suffix" "index: ft=python"
   unresolved "conflicting modelines" "/* -*- python -*- -*- ruby -*- */"
   unresolved "ambiguous extension" "value = 1;"
-  language "modeline and syntax disagree" "sample.m" ("/* vim: ft=objc */\n" <> mercury) Nothing "unclassified"
-  language "override ignores active syntax" "src/example.m" objc (Just "Mercury") "override"
+  language "modeline and syntax disagree" "sample.m" ("/* vim: ft=objc */\n" <> mercury) Nothing Unclassified
+  language "override ignores active syntax" "src/example.m" objc (Just "Mercury") Override
   syntaxCase "active Mercury" mercury "Mercury"
   syntaxCase "active Objective-C" objc "Objective-C"
   syntaxCase "commented Objective-C" (mercury <> comment objc) "Mercury"
@@ -78,11 +85,11 @@ main = do
   unresolved "line comments" "// @interface Test\n% :- module test."
   unresolved "quoted delimiter" "s = \"/*\"; /*\n@interface Test\n*/"
   let node = "#!/usr/bin/env node\n"
-  language "ambiguous interpreter" "tool" node Nothing "unclassified"
-  language "interpreter excludes modeline" "tool" (node <> "# -*- mode: python -*-\n") Nothing "unclassified"
-  language "modeline narrows interpreter" "tool" (node <> "// vim: ft=typescript\n") (Just "TypeScript") "modeline"
-  language "commented modeline" "tool" "/* -*- mode: python -*- */" (Just "Python") "modeline"
-  language "commented Rust" "sample.rs" (comment "fn foo() {}\n") Nothing "unclassified"
+  language "ambiguous interpreter" "tool" node Nothing Unclassified
+  language "interpreter excludes modeline" "tool" (node <> "# -*- mode: python -*-\n") Nothing Unclassified
+  language "modeline narrows interpreter" "tool" (node <> "// vim: ft=typescript\n") (Just "TypeScript") Modeline
+  language "commented modeline" "tool" "/* -*- mode: python -*- */" (Just "Python") Modeline
+  language "commented Rust" "sample.rs" (comment "fn foo() {}\n") Nothing Unclassified
   let mode = modeOn sample "demo"
   check "inclusive range" (mode (fromGregorian 2024 2 28) == Just AIAssisted &&
     mode (fromGregorian 2024 3 1) == Just AIAssisted && mode (fromGregorian 2024 3 2) == Just Independent)
@@ -100,10 +107,10 @@ main = do
         classify = classifyChanges exact . map added
     check "replacement character override preserves Git bytes" $
       classify ["\xef\xbf\xbd.m", "\xff.m"] == Right
-        [(Just "Mercury",1,0,"override",ruleVersion),(Nothing,1,0,"unclassified",ruleVersion)]
+        [Observation (Just "Mercury") 1 0 Override,Observation Nothing 1 0 Unclassified]
     check "exclusions match valid components independently" $
       classify ["\xef\xbf\xbd/a.hs", "vendor/\xff.hs", "\xff/a.hs"] ==
-        Right [(Just "Haskell",1,0,"extension",ruleVersion)]
+        Right [Observation (Just "Haskell") 1 0 Extension]
     let fixture extra = writeFile file $ "{\"ledger\":\"unused\",\"names\":[\"Private\"]," ++
           "\"exclusions\":[],\"sources\":[{\"id\":\"a\",\"paths\":[\"clone\"]}" ++ extra ++ "]}"
     fixture ""
@@ -121,19 +128,19 @@ main = do
 checkLedger :: FilePath -> IO ()
 checkLedger tmp = bracket (openTempFile tmp "ledger.sqlite") (removeFile . fst) $ \(file, handle) -> do
   hClose handle
-  let activity = Ledger.Activity "demo" "abc" (fromGregorian 2024 3 1) [("Haskell",2,1)]
-      hit = ("WAI","direct")
+  let activity m = Ledger.Activity "demo" "abc" (fromGregorian 2024 3 1) ruleVersion
+        [Observation (Just "Haskell") 2 1 m]
   Ledger.withLedger file Ledger.Scan $ \db -> do
     Ledger.setScanStatus db "demo" "incomplete"
-    failed <- try (Ledger.recordCommit db (activity [("WAI","invalid")])) :: IO (Either SQL.SQLError ())
-    check "reject invalid evidence" (either ((== SQL.ErrorConstraint) . SQL.sqlError) (const False) failed)
+    failed <- try (Ledger.recordCommit db (activity Unclassified)) :: IO (Either SQL.SQLError ())
+    check "reject inconsistent classification" (either ((== SQL.ErrorConstraint) . SQL.sqlError) (const False) failed)
     check "failed standalone write rolled back" . not =<< Ledger.completed db "demo" "abc"
-    Ledger.recordCommit db (activity [hit,hit])
-    Ledger.setDeclaration db "demo" "abc" "ai-assisted"
-    Ledger.setDeclaration db "demo" "abc" "independent"
+    Ledger.recordCommit db (activity Extension)
+    Ledger.setDeclaration db "demo" "abc" AIAssisted
+    Ledger.setDeclaration db "demo" "abc" Independent
     Ledger.setScanStatus db "demo" "complete"
   Ledger.withLedger file Ledger.Export $ \db -> do
-    check "retry and collapse repeated hits" . (== [activity [hit]]) =<< Ledger.activities db
+    check "retry records classification once" . (== (0,[Ledger.Historical ruleVersion (Just "Haskell") "extension" 2 1])) =<< Ledger.classificationHistory db
     check "update declaration" . (== [("demo","abc","independent")]) =<< Ledger.declarations db
     check "update scan status" . (== [("demo","complete")]) =<< Ledger.scanStatuses db
     (metrics, gaps) <- fullLedgerMetrics db
@@ -220,3 +227,25 @@ checkChanges tmp = bracket (head . lines <$> readProcess "mktemp" ["-d",tmp </> 
     retry "attribute-forced binary" blob run original
     retry "old binary" blob (extractChanges "." edit) edited
     retry "unchanged attributes" attrs (extractChanges "." edit) edited
+
+-- Exercise the backend without creating an archive or touching user data.
+querySample :: IO [Int32]
+querySample = withConnection ":memory:" $ \conn ->
+  runBeamSqlite conn $ runSelectReturningList $ select $
+    pure (val_ 20 + val_ 22 :: QExpr Sqlite s Int32)
+
+newtype Sample = Sample { sampleValue :: Int } deriving Eq
+
+sampleSchema :: Fleece.Fleece t => Fleece.Schema t Sample
+sampleSchema = Fleece.objectNamed "Sample" $
+  Fleece.constructor Sample Fleece.#+ Fleece.required "value" sampleValue Fleece.int
+
+encodeSample :: Int -> ByteString
+encodeSample = Aeson.encode sampleSchema . Sample
+
+checkBackends :: IO Bool
+checkBackends = do
+  rows <- querySample
+  pure $ case rows of
+    [result] -> Aeson.decode sampleSchema (encodeSample (fromIntegral result)) == Right (Sample 42)
+    _ -> False
