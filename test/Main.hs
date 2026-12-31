@@ -1,43 +1,45 @@
 {-# LANGUAGE OverloadedStrings #-}
+
 module Main (main) where
 
-import System.Environment (getArgs, withArgs)
+import Auditor (Command (..), SummaryVersion (..), options)
+import Auditor.Changes (Change (..), FileMode (..), Side (..), extractChanges)
+import Auditor.Config
+import Auditor.History (enumerateHistory)
+import Auditor.Language (Method (..), Observation (..), classifyChanges, ruleVersion)
+import qualified Auditor.Ledger as Ledger
+import Auditor.Metrics (activeDays, additions, deletions, fullLedgerMetrics, overall)
 import qualified ChangesAcceptance
 import qualified ConfigAcceptance
+import Control.Exception (bracket, try)
+import Control.Monad (unless)
+import Data.Aeson (Value, decode)
+import qualified Data.ByteString.Char8 as B
+import Data.ByteString.Lazy (ByteString)
+import Data.Int (Int32)
+import Data.List (isInfixOf, sort)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust, isNothing)
+import Data.Time (fromGregorian)
+import Database.Beam (QExpr, runSelectReturningList, select, val_)
+import Database.Beam.Sqlite (Sqlite, runBeamSqlite)
+import Database.SQLite.Simple (withConnection)
+import qualified Database.SQLite.Simple as SQL
 import qualified ExportOwner
+import qualified Fleece.Aeson as Aeson
+import qualified Fleece.Core as Fleece
 import qualified HistoryAcceptance
 import qualified LanguageAcceptance
 import qualified LedgerAcceptance
 import qualified MetricsAcceptance
+import Options.Applicative (defaultPrefs, execParserPure, getParseResult)
 import qualified ScanAcceptance
 import qualified SummaryAcceptance
-import Auditor (Command(..), SummaryVersion(..), options)
-import Auditor.Changes (Change(..), FileMode(..), Side(..), extractChanges)
-import Auditor.Language (classifyChanges, ruleVersion, Observation(..), Method(..))
-import Data.ByteString.Lazy (ByteString)
-import Data.Int (Int32)
-import Database.Beam (QExpr, runSelectReturningList, select, val_)
-import Database.Beam.Sqlite (Sqlite, runBeamSqlite)
-import Database.SQLite.Simple (withConnection)
-import qualified Fleece.Aeson as Aeson
-import qualified Fleece.Core as Fleece
-import qualified Data.ByteString.Char8 as B
-import Auditor.Config
-import Auditor.History (enumerateHistory)
-import System.Process (readProcess)
-import qualified Auditor.Ledger as Ledger
-import Auditor.Metrics (fullLedgerMetrics, overall, activeDays, additions, deletions)
-import qualified Data.Map.Strict as Map
-import qualified Database.SQLite.Simple as SQL
-import Control.Exception (bracket, try)
-import Control.Monad (unless)
-import Data.Aeson (Value, decode)
-import Data.List (isInfixOf, sort)
-import Data.Time (fromGregorian)
-import System.Directory (doesFileExist, renameFile, getCurrentDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile, withCurrentDirectory)
+import System.Directory (doesFileExist, getCurrentDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile, renameFile, withCurrentDirectory)
+import System.Environment (getArgs, withArgs)
 import System.FilePath ((</>))
 import System.IO (hClose, openTempFile)
-import Options.Applicative (defaultPrefs, execParserPure, getParseResult)
+import System.Process (readProcess)
 
 check :: String -> Bool -> IO ()
 check name passed = do
@@ -49,39 +51,56 @@ main = do
   args <- getArgs
   case args of
     [] -> smoke
-    name:rest -> case lookup name fixtures of
+    name : rest -> case lookup name fixtures of
       Just run -> withArgs rest run
       Nothing -> fail "Unknown acceptance fixture"
   where
     fixtures =
-      [ ("changes", ChangesAcceptance.main), ("config", ConfigAcceptance.main), ("exportowner", ExportOwner.main), ("history", HistoryAcceptance.main), ("language", LanguageAcceptance.main), ("ledger", LedgerAcceptance.main), ("metrics", MetricsAcceptance.main), ("scan", ScanAcceptance.main), ("summary", SummaryAcceptance.main) ]
+      [("changes", ChangesAcceptance.main), ("config", ConfigAcceptance.main), ("exportowner", ExportOwner.main), ("history", HistoryAcceptance.main), ("language", LanguageAcceptance.main), ("ledger", LedgerAcceptance.main), ("metrics", MetricsAcceptance.main), ("scan", ScanAcceptance.main), ("summary", SummaryAcceptance.main)]
 
 smoke :: IO ()
 smoke = do
   rows <- querySample
   check "beam-sqlite-smoke" (rows == [42])
   let expected = decode "{\"value\":17}" :: Maybe Value
-  check "fleece-serialization-smoke" (expected /= Nothing && decode (encodeSample 17) == expected)
+  check "fleece-serialization-smoke" (isJust expected && decode (encodeSample 17) == expected)
   check "backend round trip" =<< checkBackends
   let parse arg = getParseResult (execParserPure defaultPrefs options [arg])
   check "scan syntax" (parse "scan" == Just (Scan, "auditor.json"))
   check "export syntax" (parse "export" == Just (Export V1, "auditor.json"))
   let args = ["export", "--config", "other.json"]
-  check "config override" (getParseResult (execParserPure defaultPrefs options args)
-                            == Just (Export V1, "other.json"))
+  check
+    "config override"
+    ( getParseResult (execParserPure defaultPrefs options args)
+        == Just (Export V1, "other.json")
+    )
   -- Container builds can mount the examples separately from the build tree.
   local <- doesFileExist "examples/auditor.json"
   root <- if local then getCurrentDirectory else pure "/work"
   sample <- load (root </> "examples/auditor.json")
   again <- withCurrentDirectory (root </> "examples") (load "auditor.json")
   let paths = map ((root </> "examples/repos") </>) ["main", "copy"]
-  check "sample paths" (all (\c -> sourcePaths c == [("demo", paths)] &&
-    ledgerPath c == root </> "examples/data/ledger.sqlite") [sample, again])
-  check "exact identities" (authorNames sample == ["Casey Example"] &&
-    authorEmails sample == ["casey@example.test"] && coAuthors sample)
+  check
+    "sample paths"
+    ( all
+        ( \c ->
+            sourcePaths c == [("demo", paths)]
+              && ledgerPath c == root </> "examples/data/ledger.sqlite"
+        )
+        [sample, again]
+    )
+  check
+    "exact identities"
+    ( authorNames sample == ["Casey Example"]
+        && authorEmails sample == ["casey@example.test"]
+        && coAuthors sample
+    )
   check "component exclusions" (excluded sample "src/vendor/a" && not (excluded sample "vendorized/a"))
-  check "language precedence" (languageOverride sample "src/example.m" == Just "Mercury" &&
-    languageOverride sample "other/example.m" == Nothing)
+  check
+    "language precedence"
+    ( languageOverride sample "src/example.m" == Just "Mercury"
+        && isNothing (languageOverride sample "other/example.m")
+    )
   let mercury = ":-\tmodule sample.\n:- interface.\n"
       objc = "@interface\tSample : NSObject\n@end\n"
       comment body = "/*\n" <> body <> "*/\n"
@@ -113,32 +132,45 @@ smoke = do
   language "commented modeline" "tool" "/* -*- mode: python -*- */" (Just "Python") Modeline
   language "commented Rust" "sample.rs" (comment "fn foo() {}\n") Nothing Unclassified
   let mode = modeOn sample "demo"
-  check "inclusive range" (mode (fromGregorian 2024 2 28) == Just AIAssisted &&
-    mode (fromGregorian 2024 3 1) == Just AIAssisted && mode (fromGregorian 2024 3 2) == Just Independent)
+  check
+    "inclusive range"
+    ( mode (fromGregorian 2024 2 28) == Just AIAssisted
+        && mode (fromGregorian 2024 3 1) == Just AIAssisted
+        && mode (fromGregorian 2024 3 2) == Just Independent
+    )
   tmp <- getTemporaryDirectory
   checkLedger tmp
   checkHistory tmp
   checkChanges tmp
   bracket (openTempFile tmp "settings.json") (removeFile . fst) $ \(file, handle) -> do
     hClose handle
-    writeFile file $ "{\"ledger\":\"unused\",\"names\":[\"Private\"]," ++
-      "\"sources\":[{\"id\":\"a\",\"paths\":[\"clone\"]}],\"exclusions\":[\"vendor\",\"\\ufffd\"]," ++
-      "\"languages\":[{\"path\":\"\\ufffd.m\",\"language\":\"Mercury\"}]}"
+    writeFile file $
+      "{\"ledger\":\"unused\",\"names\":[\"Private\"],"
+        ++ "\"sources\":[{\"id\":\"a\",\"paths\":[\"clone\"]}],\"exclusions\":[\"vendor\",\"\\ufffd\"],"
+        ++ "\"languages\":[{\"path\":\"\\ufffd.m\",\"language\":\"Mercury\"}]}"
     exact <- load file
     let added path = TextChange Nothing (Just (Side path Regular "x" 1))
         classify = classifyChanges exact . map added
     check "replacement character override preserves Git bytes" $
-      classify ["\xef\xbf\xbd.m", "\xff.m"] == Right
-        [Observation (Just "Mercury") 1 0 Override,Observation Nothing 1 0 Unclassified]
+      classify ["\xef\xbf\xbd.m", "\xff.m"]
+        == Right
+          [Observation (Just "Mercury") 1 0 Override, Observation Nothing 1 0 Unclassified]
     check "exclusions match valid components independently" $
-      classify ["\xef\xbf\xbd/a.hs", "vendor/\xff.hs", "\xff/a.hs"] ==
-        Right [Observation (Just "Haskell") 1 0 Extension]
-    let fixture extra = writeFile file $ "{\"ledger\":\"unused\",\"names\":[\"Private\"]," ++
-          "\"exclusions\":[],\"sources\":[{\"id\":\"a\",\"paths\":[\"clone\"]}" ++ extra ++ "]}"
+      classify ["\xef\xbf\xbd/a.hs", "vendor/\xff.hs", "\xff/a.hs"]
+        == Right [Observation (Just "Haskell") 1 0 Extension]
+    let fixture extra =
+          writeFile file $
+            "{\"ledger\":\"unused\",\"names\":[\"Private\"],"
+              ++ "\"exclusions\":[],\"sources\":[{\"id\":\"a\",\"paths\":[\"clone\"]}"
+              ++ extra
+              ++ "]}"
     fixture ""
     c <- load file
-    check "optional settings" (not (excluded c "vendor/x" || coAuthors c) &&
-      modeOn c "a" (fromGregorian 2024 1 1) == Nothing)
+    check
+      "optional settings"
+      ( not (excluded c "vendor/x" || coAuthors c)
+          && isNothing (modeOn c "a" (fromGregorian 2024 1 1))
+      )
     fixture ",{\"id\":\"b\",\"paths\":[\"other/../clone\"]}"
     result <- loadConfig file
     check "private path conflict diagnostic" $ case result of
@@ -150,93 +182,116 @@ smoke = do
 checkLedger :: FilePath -> IO ()
 checkLedger tmp = bracket (openTempFile tmp "ledger.sqlite") (removeFile . fst) $ \(file, handle) -> do
   hClose handle
-  let activity m = Ledger.Activity "demo" "abc" (fromGregorian 2024 3 1) ruleVersion
-        [Observation (Just "Haskell") 2 1 m]
+  let activity m =
+        Ledger.Activity
+          "demo"
+          "abc"
+          (fromGregorian 2024 3 1)
+          ruleVersion
+          [Observation (Just "Haskell") 2 1 m]
   Ledger.withLedger file Ledger.Scan $ \db -> do
-    Ledger.setScanStatus db "demo" "incomplete"
+    Ledger.setScanStatus db "demo" Ledger.Incomplete
     failed <- try (Ledger.recordCommit db (activity Unclassified)) :: IO (Either SQL.SQLError ())
     check "reject inconsistent classification" (either ((== SQL.ErrorConstraint) . SQL.sqlError) (const False) failed)
     check "failed standalone write rolled back" . not =<< Ledger.completed db "demo" "abc"
     Ledger.recordCommit db (activity Extension)
     Ledger.setDeclaration db "demo" "abc" AIAssisted
     Ledger.setDeclaration db "demo" "abc" Independent
-    Ledger.setScanStatus db "demo" "complete"
+    Ledger.setScanStatus db "demo" Ledger.Complete
   Ledger.withLedger file Ledger.Export $ \db -> do
-    check "retry records classification once" . (== (0,[Ledger.Historical ruleVersion (Just "Haskell") "extension" 2 1])) =<< Ledger.classificationHistory db
-    check "update declaration" . (== [("demo","abc","independent")]) =<< Ledger.declarations db
-    check "update scan status" . (== [("demo","complete")]) =<< Ledger.scanStatuses db
+    check "retry records classification once" . (== (0, [Ledger.Historical ruleVersion (Just "Haskell") "extension" 2 1])) =<< Ledger.classificationHistory db
+    check "update declaration" . (== [("demo", "abc", "independent")]) =<< Ledger.declarations db
+    check "update scan status" . (== [("demo", Ledger.Complete)]) =<< Ledger.scanStatuses db
     (metrics, gaps) <- fullLedgerMetrics db
     let hs = overall (metrics Map.! "Haskell")
     check "retained language metrics" (null gaps && activeDays hs == 1 && additions hs == 2 && deletions hs == 1)
 
 checkHistory :: FilePath -> IO ()
-checkHistory tmp = bracket (head . lines <$> readProcess "mktemp" ["-d",tmp </> "history.XXXXXXXX"] "")
-  removeDirectoryRecursive $ \dir -> withCurrentDirectory dir $ do
+checkHistory tmp = bracket
+  (head . lines <$> readProcess "mktemp" ["-d", tmp </> "history.XXXXXXXX"] "")
+  removeDirectoryRecursive
+  $ \dir -> withCurrentDirectory dir $ do
     [root, direct, trailer] <- lines <$> readProcess "bash" ["-eu", "-c", fixture] ""
     Ledger.withLedger "ledger.sqlite" Ledger.Scan $ \db -> do
       let run identities enabled = do
-            writeFile "history.json" $ "{\"ledger\":\"ledger.sqlite\"," ++ identities ++ "," ++
-              "\"sources\":[{\"id\":\"repo\",\"paths\":[\"clone\"]}],\"coAuthors\":" ++ enabled ++ "}"
+            writeFile "history.json" $
+              "{\"ledger\":\"ledger.sqlite\"," ++ identities ++ ","
+                ++ "\"sources\":[{\"id\":\"repo\",\"paths\":[\"clone\"]}],\"coAuthors\":"
+                ++ enabled
+                ++ "}"
             config <- loadConfig "history.json" >>= either fail pure
             (rows, missing) <- enumerateHistory config db
-            pure (sort [token | (_,token,_) <- rows], missing)
+            pure (sort [token | (_, token, _) <- rows], missing)
           emails = "\"emails\":[\"me@example.org\"]"
-      check "ignore graft and malformed messages for direct authors" . (== (sort [root,direct], [])) =<< run emails "false"
-      check "retain valid trailers and retry unreadable messages" . (== (sort [root,direct,trailer], ["repo"])) =<< run emails "true"
-      check "name-only trailers require valid addresses" . (== ([trailer], ["repo"])) =<<
-        run "\"names\":[\"Me\"]" "true"
+      check "ignore graft and malformed messages for direct authors" . (== (sort [root, direct], [])) =<< run emails "false"
+      check "retain valid trailers and retry unreadable messages" . (== (sort [root, direct, trailer], ["repo"])) =<< run emails "true"
+      check "name-only trailers require valid addresses" . (== ([trailer], ["repo"]))
+        =<< run "\"names\":[\"Me\"]" "true"
   where
     -- hash-object preserves invalid bytes that commit-tree might re-encode.
-    fixture = unlines
-      [ "git init -q clone && cd clone"
-      , "git config trailer.separators ="
-      , "tree=$(git mktree </dev/null)"
-      , "commit() {"
-      , "  { echo tree $tree; if [[ -n $1 ]]; then echo parent $1; fi; if [[ -n ${4:-} ]]; then echo parent $4; fi"
-      , "    echo \"author Author <$2@example.org> 1700000000 +0000\""
-      , "    echo 'committer Builder <b@example.org> 1700000000 +0000'"
-      , "    printf '\\n%b\\n' \"$3\"; } | git hash-object -w -t commit --stdin"
-      , "}"
-      , "root=$(commit '' me root)"
-      , "direct=$(commit $root me '\\xff')"
-      , "other=$(commit $root other '\\xff')"
-      , "bad=$(commit $other other 'subject\\n\\nCo-authored-by: Me <me@.>')"
-      , "bad=$(commit $bad other 'subject\\n\\nCo-authored-by: Me <me@bad..example>')"
-      , "tip=$(commit $bad other 'subject\\n\\nReviewed-by : Someone\\n <someone@example.org>\\nCo-authored-by: Me <me@example.org>' $direct)"
-      , "git update-ref refs/heads/test $tip"
-      , "echo $tip >.git/info/grafts"
-      , "printf '%s\\n' $root $direct $tip"
-      ]
+    fixture =
+      unlines
+        [ "git init -q clone && cd clone",
+          "git config trailer.separators =",
+          "tree=$(git mktree </dev/null)",
+          "commit() {",
+          "  { echo tree $tree; if [[ -n $1 ]]; then echo parent $1; fi; if [[ -n ${4:-} ]]; then echo parent $4; fi",
+          "    echo \"author Author <$2@example.org> 1700000000 +0000\"",
+          "    echo 'committer Builder <b@example.org> 1700000000 +0000'",
+          "    printf '\\n%b\\n' \"$3\"; } | git hash-object -w -t commit --stdin",
+          "}",
+          "root=$(commit '' me root)",
+          "direct=$(commit $root me '\\xff')",
+          "other=$(commit $root other '\\xff')",
+          "bad=$(commit $other other 'subject\\n\\nCo-authored-by: Me <me@.>')",
+          "bad=$(commit $bad other 'subject\\n\\nCo-authored-by: Me <me@bad..example>')",
+          "tip=$(commit $bad other 'subject\\n\\nReviewed-by : Someone\\n <someone@example.org>\\nCo-authored-by: Me <me@example.org>' $direct)",
+          "git update-ref refs/heads/test $tip",
+          "echo $tip >.git/info/grafts",
+          "printf '%s\\n' $root $direct $tip"
+        ]
 
 checkChanges :: FilePath -> IO ()
-checkChanges tmp = bracket (head . lines <$> readProcess "mktemp" ["-d",tmp </> "changes.XXXXXXXX"] "")
-  removeDirectoryRecursive $ \dir -> withCurrentDirectory dir $ do
-    [root, blob, edit, attrs] <- lines <$> readProcess "bash" ["-eu", "-c", unlines
-      [ "git init -q"
-      , "echo '*.dat -diff' >.gitattributes"
-      , "echo ascii >binary.dat"
-      , "echo readable >plain"
-      , "git add . && git -c user.name=A -c user.email=a@example.org commit -qm root"
-      , "git rev-parse HEAD HEAD:binary.dat"
-      , "echo changed >binary.dat"
-      , "rm plain && ln -s link plain"
-      , "git -c user.name=A -c user.email=a@example.org commit -qam edit"
-      , "git rev-parse HEAD HEAD:.gitattributes"
-      , "echo '*.dat diff' >.gitattributes"
-      , "echo 'plain -diff' >.git/info/attributes"
-      , "git add .gitattributes"
-      ]] ""
+checkChanges tmp = bracket
+  (head . lines <$> readProcess "mktemp" ["-d", tmp </> "changes.XXXXXXXX"] "")
+  removeDirectoryRecursive
+  $ \dir -> withCurrentDirectory dir $ do
+    [root, blob, edit, attrs] <-
+      lines
+        <$> readProcess
+          "bash"
+          [ "-eu",
+            "-c",
+            unlines
+              [ "git init -q",
+                "echo '*.dat -diff' >.gitattributes",
+                "echo ascii >binary.dat",
+                "echo readable >plain",
+                "git add . && git -c user.name=A -c user.email=a@example.org commit -qm root",
+                "git rev-parse HEAD HEAD:binary.dat",
+                "echo changed >binary.dat",
+                "rm plain && ln -s link plain",
+                "git -c user.name=A -c user.email=a@example.org commit -qam edit",
+                "git rev-parse HEAD HEAD:.gitattributes",
+                "echo '*.dat diff' >.gitattributes",
+                "echo 'plain -diff' >.git/info/attributes",
+                "git add .gitattributes"
+              ]
+          ]
+          ""
     let run = extractChanges "." root
         object hash = ".git/objects" </> take 2 hash </> drop 2 hash
     original <- run
     check "use committed attributes, ignore checkout, index and local overrides" $ case original of
-      Right entries -> Binary Nothing (Just "binary.dat") `elem` entries &&
-        TextChange Nothing (Just (Side "plain" Regular "readable\n" 1)) `elem` entries
+      Right entries ->
+        Binary Nothing (Just "binary.dat") `elem` entries
+          && TextChange Nothing (Just (Side "plain" Regular "readable\n" 1)) `elem` entries
       _ -> False
     edited <- extractChanges "." edit
     check "historical attributes and file type change" $ case edited of
-      Right entries -> Binary (Just "binary.dat") (Just "binary.dat") `elem` entries &&
-        TextChange (Just (Side "plain" Regular "readable\n" 1)) (Just (Side "plain" Symlink "link" 1)) `elem` entries
+      Right entries ->
+        Binary (Just "binary.dat") (Just "binary.dat") `elem` entries
+          && TextChange (Just (Side "plain" Regular "readable\n" 1)) (Just (Side "plain" Symlink "link" 1)) `elem` entries
       _ -> False
     let retry label hash action expected = do
           renameFile (object hash) "saved"
@@ -253,14 +308,17 @@ checkChanges tmp = bracket (head . lines <$> readProcess "mktemp" ["-d",tmp </> 
 -- Exercise the backend without creating an archive or touching user data.
 querySample :: IO [Int32]
 querySample = withConnection ":memory:" $ \conn ->
-  runBeamSqlite conn $ runSelectReturningList $ select $
-    pure (val_ 20 + val_ 22 :: QExpr Sqlite s Int32)
+  runBeamSqlite conn $
+    runSelectReturningList $
+      select $
+        pure (val_ 20 + val_ 22 :: QExpr Sqlite s Int32)
 
-newtype Sample = Sample { sampleValue :: Int } deriving Eq
+newtype Sample = Sample {sampleValue :: Int} deriving (Eq)
 
 sampleSchema :: Fleece.Fleece t => Fleece.Schema t Sample
-sampleSchema = Fleece.objectNamed "Sample" $
-  Fleece.constructor Sample Fleece.#+ Fleece.required "value" sampleValue Fleece.int
+sampleSchema =
+  Fleece.objectNamed "Sample" $
+    Fleece.constructor Sample Fleece.#+ Fleece.required "value" sampleValue Fleece.int
 
 encodeSample :: Int -> ByteString
 encodeSample = Aeson.encode sampleSchema . Sample

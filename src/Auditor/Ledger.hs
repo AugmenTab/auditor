@@ -1,34 +1,57 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Auditor.Ledger
-  ( Ledger, Operation(..), Activity(..), withLedger, backup, atomic, recordCommit
-  , completed, completedTokens, foldDaily, Historical(..), classificationHistory, setDeclaration, reconcileDeclarations, declarations, setScanStatus, scanStatuses
-  ) where
 
-import Auditor.Config (Mode(..), modeName)
-import Auditor.Language (Observation(..), methodName)
+module Auditor.Ledger
+  ( Ledger,
+    Status (..),
+    Operation (..),
+    Activity (..),
+    withLedger,
+    backup,
+    atomic,
+    recordCommit,
+    completed,
+    completedTokens,
+    foldDaily,
+    Historical (..),
+    classificationHistory,
+    setDeclaration,
+    reconcileDeclarations,
+    declarations,
+    setScanStatus,
+    scanStatuses,
+  )
+where
+
+import Auditor.Config (Mode, modeName, parseMode)
+import Auditor.Language (Observation (..), methodName)
 import Auditor.Ledger.Schema
 import Control.Exception (mask, onException)
-import Control.Monad (forM_, unless)
+import Control.Monad (forM_, unless, when)
 import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (pack, unpack)
 import Data.Time (Day)
-import System.Directory (getFileSize, makeAbsolute)
 import Database.Beam
 import Database.Beam.Backend.SQL.BeamExtensions
 import Database.Beam.Sqlite (runBeamSqlite)
 import qualified Database.SQLite.Simple as SQL
+import System.Directory (getFileSize, makeAbsolute)
 
 newtype Ledger = Ledger SQL.Connection
+
+data Status = Complete | Incomplete deriving (Eq)
+
 data Operation = Scan | Export
+
 data Activity = Activity
-  { activitySource :: String
-  , activityToken :: String
-  , activityDay :: Day
-  , activityRule :: String
-  , observations :: [Observation]
-  } deriving (Eq, Show)
+  { activitySource :: String,
+    activityToken :: String,
+    activityDay :: Day,
+    activityRule :: String,
+    observations :: [Observation]
+  }
+  deriving (Eq, Show)
 
 -- Use the scoped connection sequentially within the callback.
 withLedger :: FilePath -> Operation -> (Ledger -> IO a) -> IO a
@@ -41,7 +64,11 @@ withLedger file Export action = do
   size <- getFileSize path
   unless (size > 0) (fail "Empty ledger")
   -- SQLite URI mode prevents creation even if the path disappears after stat.
-  let uri = "file:" ++ concatMap escape path ++ "?mode=rw"
+  let location = "file:" ++ concatMap escape path
+      uri = location ++ "?mode=rw"
+  -- Closing a writable WAL connection can checkpoint an unrelated database.
+  -- Reject unknown formats read-only, then recheck under the operation lock.
+  SQL.withConnection (location ++ "?mode=ro") checkVersion
   SQL.withConnection uri $ \conn -> do
     mode <- SQL.query_ conn "PRAGMA journal_mode" :: IO [SQL.Only String]
     case mode of
@@ -81,101 +108,134 @@ completed ledger source token = Set.member token <$> completedTokens ledger sour
 
 completedTokens :: Ledger -> String -> IO (Set.Set String)
 completedTokens (Ledger conn) source = runBeamSqlite conn $ do
-  tokens <- runSelectReturningList $ select $ do
-    row <- all_ (dbCommits schema)
-    guard_ (commitSource row ==. val_ (pack source))
-    pure (commitToken row)
+  tokens <- runSelectReturningList $
+    select $ do
+      row <- all_ (dbCommits schema)
+      guard_ (commitSource row ==. val_ (pack source))
+      pure (commitToken row)
   pure (Set.fromList (map unpack tokens))
 
 -- SQLite groups before returning rows. Neither commit IDs nor dormant
 -- evidence need to enter the report, and mode overlaps remain distinct.
 foldDaily :: Ledger -> a -> (a -> String -> Maybe Mode -> Day -> Int64 -> Int64 -> a) -> IO a
-foldDaily (Ledger conn) initial step = SQL.fold_ conn
+foldDaily (Ledger conn) initial step = SQL.fold_
+  conn
   "SELECT language, mode, day, sum(additions), sum(deletions) \
   \FROM language_counts JOIN commits USING(source,token) \
   \LEFT JOIN declarations USING(source,token) WHERE additions>0 OR deletions>0 \
-  \GROUP BY language,mode,day" initial $ \acc (lang,raw,day,plus,minus) -> do
-    mode <- case raw :: Maybe String of
-      Nothing -> pure Nothing
-      Just "independent" -> pure (Just Independent)
-      Just "ai-assisted" -> pure (Just AIAssisted)
-      _ -> fail "Invalid declaration"
+  \GROUP BY language,mode,day"
+  initial
+  $ \acc (lang, raw, day, plus, minus) -> do
+    mode <- traverse parseMode raw
     pure $! step acc lang mode day plus minus
 
 recordCommit :: Ledger -> Activity -> IO ()
 recordCommit ledger@(Ledger conn) activity = atomic ledger $ do
   runBeamSqlite conn $ do
-    runInsert $ insertOnConflict (dbSources schema) (insertValues [Source s Nothing])
-      anyConflict onConflictDoNothing
-    runInsert $ insertOnConflict (dbCommits schema) (insertValues [Commit s t (activityDay activity)])
-      anyConflict onConflictDoNothing
+    runInsert $
+      insertOnConflict
+        (dbSources schema)
+        (insertValues [Source s Nothing])
+        anyConflict
+        onConflictDoNothing
+    runInsert $
+      insertOnConflict
+        (dbCommits schema)
+        (insertValues [Commit s t (activityDay activity)])
+        anyConflict
+        onConflictDoNothing
   inserted <- SQL.changes conn
-  unless (inserted == 0) $ runBeamSqlite conn $ do
-    runInsert $ insert (dbClassificationRuns schema) (insertValues [Run s t (pack (activityRule activity))])
-    runInsert $ insert (dbLanguageCounts schema) $ insertValues
-      [Count s t (pack lang) plus minus | (Just lang,(plus,minus)) <- totals observedLanguage]
-    runInsert $ insert (dbClassifications schema) $ insertValues
-      [Classification s t (maybe "" pack lang) (pack (methodName origin)) plus minus
-      | ((lang,origin),(plus,minus)) <- totals (\row -> (observedLanguage row, method row))]
+  when (inserted > 0) $
+    runBeamSqlite conn $ do
+      runInsert $ insert (dbClassificationRuns schema) (insertValues [Run s t (pack (activityRule activity))])
+      runInsert $
+        insert (dbLanguageCounts schema) $
+          insertValues
+            [Count s t (pack lang) plus minus | (Just lang, (plus, minus)) <- totals observedLanguage]
+      runInsert $
+        insert (dbClassifications schema) $
+          insertValues
+            [ Classification s t (maybe "" pack lang) (pack (methodName origin)) plus minus
+              | ((lang, origin), (plus, minus)) <- totals (\row -> (observedLanguage row, method row))
+            ]
   where
     s = pack (activitySource activity)
     t = pack (activityToken activity)
-    totals key = Map.toList $ Map.fromListWith add
-      [(key row,(addedLines row,removedLines row)) | row <- observations activity]
-    add (a,d) (b,e) = (a+b,d+e)
+    totals key =
+      Map.toList $
+        Map.fromListWith
+          add
+          [(key row, (addedLines row, removedLines row)) | row <- observations activity]
+    add (a, d) (b, e) = (a + b, d + e)
 
 data Historical = Historical
-  { historicalRule :: String
-  , historicalLanguage :: Maybe String
-  , historicalMethod :: String
-  , historicalAdded :: Int64
-  , historicalDeleted :: Int64
-  } deriving (Eq, Show)
+  { historicalRule :: String,
+    historicalLanguage :: Maybe String,
+    historicalMethod :: String,
+    historicalAdded :: Int64,
+    historicalDeleted :: Int64
+  }
+  deriving (Eq, Show)
 
 classificationHistory :: Ledger -> IO (Int, [Historical])
 classificationHistory (Ledger conn) = do
   [SQL.Only version] <- SQL.query_ conn "PRAGMA user_version" :: IO [SQL.Only Int]
-  if version == 1 then do
-    [SQL.Only legacy] <- SQL.query_ conn "SELECT count(*) FROM commits"
-    pure (legacy, [])
-  else do
-    [SQL.Only legacy] <- SQL.query_ conn
-      "SELECT count(*) FROM commits LEFT JOIN classification_runs USING(source,token) WHERE rule IS NULL"
-    rows <- SQL.query_ conn
-      "SELECT rule, nullif(language,''), method, sum(additions), sum(deletions) \
-      \FROM classifications JOIN classification_runs USING(source,token) \
-      \GROUP BY rule,language,method ORDER BY rule,language,method"
-    pure (legacy, [Historical r l m a d | (r,l,m,a,d) <- rows])
+  if version == 1
+    then do
+      [SQL.Only legacy] <- SQL.query_ conn "SELECT count(*) FROM commits"
+      pure (legacy, [])
+    else do
+      [SQL.Only legacy] <-
+        SQL.query_
+          conn
+          "SELECT count(*) FROM commits LEFT JOIN classification_runs USING(source,token) WHERE rule IS NULL"
+      rows <-
+        SQL.query_
+          conn
+          "SELECT rule, nullif(language,''), method, sum(additions), sum(deletions) \
+          \FROM classifications JOIN classification_runs USING(source,token) \
+          \GROUP BY rule,language,method ORDER BY rule,language,method"
+      pure (legacy, [Historical r l m a d | (r, l, m, a, d) <- rows])
 
 setDeclaration :: Ledger -> String -> String -> Mode -> IO ()
-setDeclaration (Ledger conn) source token mode = runBeamSqlite conn $
-  runInsert $ insertOnConflict (dbDeclarations schema)
-    (insertValues [Declaration (pack source) (pack token) (pack (modeName mode))])
-    (conflictingFields primaryKey) (onConflictUpdateInstead declarationMode)
+setDeclaration (Ledger conn) source token mode =
+  runBeamSqlite conn $
+    runInsert $
+      insertOnConflict
+        (dbDeclarations schema)
+        (insertValues [Declaration (pack source) (pack token) (pack (modeName mode))])
+        (conflictingFields primaryKey)
+        (onConflictUpdateInstead declarationMode)
 
 reconcileDeclarations :: Ledger -> String -> (Day -> Maybe Mode) -> IO ()
 reconcileDeclarations ledger@(Ledger conn) source resolve = atomic ledger $ do
-  rows <- SQL.query conn
-    "SELECT token, day, mode FROM commits LEFT JOIN declarations USING(source, token) WHERE source = ?"
-    (SQL.Only source)
+  rows <-
+    SQL.query
+      conn
+      "SELECT token, day, mode FROM commits LEFT JOIN declarations USING(source, token) WHERE source = ?"
+      (SQL.Only source)
   forM_ rows $ \(token, day, current) ->
     case resolve day of
       desired | fmap modeName desired == current -> pure ()
       Just mode -> setDeclaration ledger source token mode
       Nothing -> SQL.execute conn "DELETE FROM declarations WHERE source = ? AND token = ?" (source, token)
 
-declarations :: Ledger -> IO [(String,String,String)]
+declarations :: Ledger -> IO [(String, String, String)]
 declarations (Ledger conn) = runBeamSqlite conn $ do
   rows <- runSelectReturningList $ select $ all_ (dbDeclarations schema)
-  pure [(unpack s,unpack t,unpack mode) | Declaration s t mode <- rows]
+  pure [(unpack s, unpack t, unpack mode) | Declaration s t mode <- rows]
 
-setScanStatus :: Ledger -> String -> String -> IO ()
-setScanStatus (Ledger conn) source status = runBeamSqlite conn $
-  runInsert $ insertOnConflict (dbSources schema)
-    (insertValues [Source (pack source) (Just (pack status))])
-    (conflictingFields sourceId) (onConflictUpdateInstead sourceStatus)
+setScanStatus :: Ledger -> String -> Status -> IO ()
+setScanStatus (Ledger conn) source status =
+  runBeamSqlite conn $
+    runInsert $
+      insertOnConflict
+        (dbSources schema)
+        (insertValues [Source (pack source) (Just (case status of Complete -> "complete"; Incomplete -> "incomplete"))])
+        (conflictingFields sourceId)
+        (onConflictUpdateInstead sourceStatus)
 
-scanStatuses :: Ledger -> IO [(String,String)]
+scanStatuses :: Ledger -> IO [(String, Status)]
 scanStatuses (Ledger conn) = runBeamSqlite conn $ do
   rows <- runSelectReturningList $ select $ all_ (dbSources schema)
-  pure [(unpack s, unpack status) | Source s (Just status) <- rows]
+  pure [(unpack s, if status == Just "complete" then Complete else Incomplete) | Source s status <- rows]

@@ -1,5 +1,10 @@
-{-# LANGUAGE DeriveAnyClass, DeriveGeneric, FlexibleInstances #-}
-{-# LANGUAGE MultiParamTypeClasses, OverloadedStrings, TypeFamilies #-}
+{-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE MultiParamTypeClasses #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TypeFamilies #-}
+
 module Auditor.Ledger.Schema where
 
 import Control.Monad (unless)
@@ -12,42 +17,46 @@ import Database.Beam.Sqlite (Sqlite)
 import qualified Database.SQLite.Simple as SQL
 
 data SourceT f = Source
-  { sourceId :: C f Text
-  , sourceStatus :: C f (Maybe Text)
-  } deriving (Generic, Beamable)
+  { sourceId :: C f Text,
+    sourceStatus :: C f (Maybe Text)
+  }
+  deriving (Generic, Beamable)
 
 instance Table SourceT where
   data PrimaryKey SourceT f = SourceKey (C f Text) deriving (Generic, Beamable)
   primaryKey = SourceKey . sourceId
 
 data CommitT f = Commit
-  { commitSource :: C f Text
-  , commitToken :: C f Text
-  , commitDay :: C f Day
-  } deriving (Generic, Beamable)
+  { commitSource :: C f Text,
+    commitToken :: C f Text,
+    commitDay :: C f Day
+  }
+  deriving (Generic, Beamable)
 
 instance Table CommitT where
   data PrimaryKey CommitT f = CommitKey (C f Text) (C f Text) deriving (Generic, Beamable)
   primaryKey = CommitKey <$> commitSource <*> commitToken
 
 data CountT f = Count
-  { countSource :: C f Text
-  , countToken :: C f Text
-  , countLanguage :: C f Text
-  , countAdditions :: C f Int64
-  , countDeletions :: C f Int64
-  } deriving (Generic, Beamable)
+  { countSource :: C f Text,
+    countToken :: C f Text,
+    countLanguage :: C f Text,
+    countAdditions :: C f Int64,
+    countDeletions :: C f Int64
+  }
+  deriving (Generic, Beamable)
 
 instance Table CountT where
   data PrimaryKey CountT f = CountKey (C f Text) (C f Text) (C f Text) deriving (Generic, Beamable)
   primaryKey = CountKey <$> countSource <*> countToken <*> countLanguage
 
 data EvidenceT f = Evidence
-  { evidenceSource :: C f Text
-  , evidenceToken :: C f Text
-  , evidenceTechnology :: C f Text
-  , evidenceKind :: C f Text
-  } deriving (Generic, Beamable)
+  { evidenceSource :: C f Text,
+    evidenceToken :: C f Text,
+    evidenceTechnology :: C f Text,
+    evidenceKind :: C f Text
+  }
+  deriving (Generic, Beamable)
 
 instance Table EvidenceT where
   data PrimaryKey EvidenceT f = EvidenceKey (C f Text) (C f Text) (C f Text) (C f Text)
@@ -55,49 +64,55 @@ instance Table EvidenceT where
   primaryKey = EvidenceKey <$> evidenceSource <*> evidenceToken <*> evidenceTechnology <*> evidenceKind
 
 data DeclarationT f = Declaration
-  { declarationSource :: C f Text
-  , declarationToken :: C f Text
-  , declarationMode :: C f Text
-  } deriving (Generic, Beamable)
+  { declarationSource :: C f Text,
+    declarationToken :: C f Text,
+    declarationMode :: C f Text
+  }
+  deriving (Generic, Beamable)
 
 instance Table DeclarationT where
   data PrimaryKey DeclarationT f = DeclarationKey (C f Text) (C f Text) deriving (Generic, Beamable)
   primaryKey = DeclarationKey <$> declarationSource <*> declarationToken
 
 data RunT f = Run
-  { runSource :: C f Text
-  , runToken :: C f Text
-  , runRule :: C f Text
-  } deriving (Generic, Beamable)
+  { runSource :: C f Text,
+    runToken :: C f Text,
+    runRule :: C f Text
+  }
+  deriving (Generic, Beamable)
 
 instance Table RunT where
   data PrimaryKey RunT f = RunKey (C f Text) (C f Text) deriving (Generic, Beamable)
   primaryKey = RunKey <$> runSource <*> runToken
 
 data ClassificationT f = Classification
-  { classificationSource :: C f Text
-  , classificationToken :: C f Text
-  , classificationLanguage :: C f Text
-  , classificationMethod :: C f Text
-  , classificationAdditions :: C f Int64
-  , classificationDeletions :: C f Int64
-  } deriving (Generic, Beamable)
+  { classificationSource :: C f Text,
+    classificationToken :: C f Text,
+    classificationLanguage :: C f Text,
+    classificationMethod :: C f Text,
+    classificationAdditions :: C f Int64,
+    classificationDeletions :: C f Int64
+  }
+  deriving (Generic, Beamable)
 
 instance Table ClassificationT where
   data PrimaryKey ClassificationT f = ClassificationKey (C f Text) (C f Text) (C f Text) (C f Text)
     deriving (Generic, Beamable)
-  primaryKey = ClassificationKey <$> classificationSource <*> classificationToken
-                                 <*> classificationLanguage <*> classificationMethod
+  primaryKey =
+    ClassificationKey <$> classificationSource <*> classificationToken
+      <*> classificationLanguage
+      <*> classificationMethod
 
 data LedgerDb f = LedgerDb
-  { dbSources :: f (TableEntity SourceT)
-  , dbCommits :: f (TableEntity CommitT)
-  , dbLanguageCounts :: f (TableEntity CountT)
-  , dbTechnologyEvidence :: f (TableEntity EvidenceT)
-  , dbClassificationRuns :: f (TableEntity RunT)
-  , dbClassifications :: f (TableEntity ClassificationT)
-  , dbDeclarations :: f (TableEntity DeclarationT)
-  } deriving (Generic, Database Sqlite)
+  { dbSources :: f (TableEntity SourceT),
+    dbCommits :: f (TableEntity CommitT),
+    dbLanguageCounts :: f (TableEntity CountT),
+    dbTechnologyEvidence :: f (TableEntity EvidenceT),
+    dbClassificationRuns :: f (TableEntity RunT),
+    dbClassifications :: f (TableEntity ClassificationT),
+    dbDeclarations :: f (TableEntity DeclarationT)
+  }
+  deriving (Generic, Database Sqlite)
 
 schema :: DatabaseSettings Sqlite LedgerDb
 schema = defaultDbSettings
@@ -109,7 +124,8 @@ migrate conn = do
   case version :: Int of
     0 -> do
       [SQL.Only objects] <- SQL.query_ conn "SELECT count(*) FROM sqlite_master"
-      if (objects :: Int) == 0 then mapM_ (SQL.execute_ conn) (versionOne ++ versionTwo)
+      if (objects :: Int) == 0
+        then mapM_ (SQL.execute_ conn) (versionOne ++ versionTwo)
         else fail "Unsupported ledger version 0 in nonempty database"
     1 -> checkTables conn versionOne >> mapM_ (SQL.execute_ conn) versionTwo
     2 -> checkTables conn (versionOne ++ versionTwo)
@@ -123,31 +139,35 @@ checkTables conn ddl = do
   let expected = [SQL.Only statement | SQL.Query statement <- ddl, "CREATE TABLE" `Text.isPrefixOf` statement]
   unless (all (`elem` tables) expected) (fail "Invalid Auditor schema")
 
-validateExport :: SQL.Connection -> IO ()
-validateExport conn = do
+checkVersion :: SQL.Connection -> IO ()
+checkVersion conn = do
   [SQL.Only version] <- SQL.query_ conn "PRAGMA user_version"
   case version :: Int of
     1 -> checkTables conn versionOne
     2 -> checkTables conn (versionOne ++ versionTwo)
     _ -> fail "Unsupported ledger version"
+
+validateExport :: SQL.Connection -> IO ()
+validateExport conn = do
+  checkVersion conn
   integrity <- SQL.query_ conn "PRAGMA integrity_check" :: IO [SQL.Only String]
   violations <- SQL.query_ conn "SELECT count(*) FROM pragma_foreign_key_check" :: IO [SQL.Only Int]
   unless (integrity == [SQL.Only "ok"] && violations == [SQL.Only 0]) (fail "Invalid ledger")
 
 versionOne :: [SQL.Query]
 versionOne =
-  [ "CREATE TABLE sources (id TEXT NOT NULL PRIMARY KEY, status TEXT)"
-  , "CREATE TABLE commits (source TEXT NOT NULL REFERENCES sources(id), token TEXT NOT NULL,\
-    \ day TEXT NOT NULL, PRIMARY KEY(source,token))"
-  , "CREATE TABLE language_counts (source TEXT NOT NULL, token TEXT NOT NULL, language TEXT NOT NULL,\
+  [ "CREATE TABLE sources (id TEXT NOT NULL PRIMARY KEY, status TEXT)",
+    "CREATE TABLE commits (source TEXT NOT NULL REFERENCES sources(id), token TEXT NOT NULL,\
+    \ day TEXT NOT NULL, PRIMARY KEY(source,token))",
+    "CREATE TABLE language_counts (source TEXT NOT NULL, token TEXT NOT NULL, language TEXT NOT NULL,\
     \ additions INTEGER NOT NULL CHECK(additions >= 0), deletions INTEGER NOT NULL CHECK(deletions >= 0),\
-    \ PRIMARY KEY(source,token,language), FOREIGN KEY(source,token) REFERENCES commits(source,token))"
-  , "CREATE TABLE technology_evidence (source TEXT NOT NULL, token TEXT NOT NULL, technology TEXT NOT NULL,\
+    \ PRIMARY KEY(source,token,language), FOREIGN KEY(source,token) REFERENCES commits(source,token))",
+    "CREATE TABLE technology_evidence (source TEXT NOT NULL, token TEXT NOT NULL, technology TEXT NOT NULL,\
     \ kind TEXT NOT NULL CHECK(kind IN ('direct','file','project')), PRIMARY KEY(source,token,technology,kind),\
-    \ FOREIGN KEY(source,token) REFERENCES commits(source,token))"
-  , "CREATE TABLE declarations (source TEXT NOT NULL, token TEXT NOT NULL, mode TEXT NOT NULL,\
-    \ PRIMARY KEY(source,token), FOREIGN KEY(source,token) REFERENCES commits(source,token))"
-  , "PRAGMA user_version = 1"
+    \ FOREIGN KEY(source,token) REFERENCES commits(source,token))",
+    "CREATE TABLE declarations (source TEXT NOT NULL, token TEXT NOT NULL, mode TEXT NOT NULL,\
+    \ PRIMARY KEY(source,token), FOREIGN KEY(source,token) REFERENCES commits(source,token))",
+    "PRAGMA user_version = 1"
   ]
 
 -- Missing run rows mean legacy commits with unknown evidence. A new commit
@@ -155,11 +175,11 @@ versionOne =
 versionTwo :: [SQL.Query]
 versionTwo =
   [ "CREATE TABLE classification_runs (source TEXT NOT NULL, token TEXT NOT NULL, rule TEXT NOT NULL,\
-    \ PRIMARY KEY(source,token), FOREIGN KEY(source,token) REFERENCES commits(source,token)) WITHOUT ROWID"
-  , "CREATE TABLE classifications (source TEXT NOT NULL, token TEXT NOT NULL, language TEXT NOT NULL,\
+    \ PRIMARY KEY(source,token), FOREIGN KEY(source,token) REFERENCES commits(source,token)) WITHOUT ROWID",
+    "CREATE TABLE classifications (source TEXT NOT NULL, token TEXT NOT NULL, language TEXT NOT NULL,\
     \ method TEXT NOT NULL CHECK(method IN ('filename','extension','shebang','modeline','syntax','override','unclassified')),\
     \ additions INTEGER NOT NULL CHECK(additions >= 0), deletions INTEGER NOT NULL CHECK(deletions >= 0),\
     \ CHECK((language='')=(method='unclassified')), PRIMARY KEY(source,token,language,method),\
-    \ FOREIGN KEY(source,token) REFERENCES classification_runs(source,token)) WITHOUT ROWID"
-  , "PRAGMA user_version = 2"
+    \ FOREIGN KEY(source,token) REFERENCES classification_runs(source,token)) WITHOUT ROWID",
+    "PRAGMA user_version = 2"
   ]

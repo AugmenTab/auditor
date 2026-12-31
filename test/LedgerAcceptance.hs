@@ -1,8 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
+
 module LedgerAcceptance (main) where
 
-import Auditor.Config (Mode(..))
-import Auditor.Language (Observation(..), Method(..))
+import Auditor.Config (Mode (..))
+import Auditor.Language (Method (..), Observation (..))
 import Auditor.Ledger
 import Control.Exception (SomeException, bracket, displayException, try)
 import Control.Monad (unless, void)
@@ -44,9 +45,13 @@ version = raw $ \db -> do
   pure n
 
 rowCounts :: IO [Int]
-rowCounts = raw $ \db -> mapM (\q -> do
-  [SQL.Only n] <- SQL.query_ db q
-  pure n) ["SELECT count(*) FROM commits", "SELECT count(*) FROM language_counts", "SELECT count(*) FROM classifications"]
+rowCounts = raw $ \db ->
+  mapM
+    ( \q -> do
+        [SQL.Only n] <- SQL.query_ db q
+        pure n
+    )
+    ["SELECT count(*) FROM commits", "SELECT count(*) FROM language_counts", "SELECT count(*) FROM classifications"]
 
 a, b, c :: String
 a = replicate 40 'a'
@@ -62,12 +67,18 @@ emptyActivity = Activity "sourceA" c (fromGregorian 2020 1 1) "fixture" []
 verify :: Ledger -> [Activity] -> IO ()
 verify db expected = do
   actual <- classificationHistory db
-  let totals = Map.fromListWith (\(x,y) (u,v) -> (x+u,y+v))
-        [(lang,(plus,minus)) | activity <- expected, Observation lang plus minus _ <- observations activity]
-      rows = [Historical "fixture" lang "extension" plus minus | (lang,(plus,minus)) <- Map.toList totals]
-  check ("unexpected ledger classifications: " ++ show actual) (actual == (0,rows))
-  mapM_ (\activity -> completed db (activitySource activity) (activityToken activity)
-                   >>= check "missing expected completion") expected
+  let totals =
+        Map.fromListWith
+          (\(x, y) (u, v) -> (x + u, y + v))
+          [(lang, (plus, minus)) | activity <- expected, Observation lang plus minus _ <- observations activity]
+      rows = [Historical "fixture" lang "extension" plus minus | (lang, (plus, minus)) <- Map.toList totals]
+  check ("unexpected ledger classifications: " ++ show actual) (actual == (0, rows))
+  mapM_
+    ( \activity ->
+        completed db (activitySource activity) (activityToken activity)
+          >>= check "missing expected completion"
+    )
+    expected
 
 writeOne :: Ledger -> Activity -> IO ()
 writeOne db activity = atomic db (recordCommit db activity)
@@ -91,12 +102,13 @@ main = do
   withLedger path Export $ \db -> do
     busy (withLedger path Scan (const (pure ())))
     verify db [first]
-  expectFailure "interrupted" $ withLedger path Scan $ \db -> atomic db $ do
-    recordCommit db older
-    completed db "sourceA" b >>= check "completion not visible inside transaction"
-    verify db [first,older]
-    fail "interrupted" :: IO ()
-  rowCounts >>= check "failed transaction left partial rows" . (== [1,1,1])
+  expectFailure "interrupted" $
+    withLedger path Scan $ \db -> atomic db $ do
+      recordCommit db older
+      completed db "sourceA" b >>= check "completion not visible inside transaction"
+      verify db [first, older]
+      fail "interrupted" :: IO ()
+  rowCounts >>= check "failed transaction left partial rows" . (== [1, 1, 1])
   withLedger path Export $ \db -> do
     verify db [first]
     completed db "sourceA" b >>= check "failed commit marked complete" . not
@@ -108,20 +120,20 @@ main = do
     writeOne db (Activity "sourceA" a (fromGregorian 2025 2 1) "fixture" [Observation (Just "Haskell") 999 999 Extension])
     completed db "sourceA" c >>= check "empty activity was not completed"
     setDeclaration db "sourceA" a Independent
-    setScanStatus db "sourceA" "complete"
-    verify db [first,older,separate,emptyActivity]
-  rowCounts >>= check "duplicate or missing persisted rows" . (== [4,3,3])
+    setScanStatus db "sourceA" Complete
+    verify db [first, older, separate, emptyActivity]
+  rowCounts >>= check "duplicate or missing persisted rows" . (== [4, 3, 3])
   withLedger path Export $ \db -> do
-    verify db [first,older,separate,emptyActivity]
-    declarations db >>= check "declaration lost" . elem ("sourceA",a,"independent")
-    scanStatuses db >>= check "scan status lost" . elem ("sourceA","complete")
+    verify db [first, older, separate, emptyActivity]
+    declarations db >>= check "declaration lost" . elem ("sourceA", a, "independent")
+    scanStatuses db >>= check "scan status lost" . elem ("sourceA", Complete)
     completed db "sourceA" b >>= check "retry completion lost"
   version >>= check "reopen changed current version" . (== initial)
   raw $ \db -> SQL.execute_ db "PRAGMA user_version = 2147483647"
   expectFailure "version" (withLedger path Scan (const (pure ())))
   version >>= check "future schema version overwritten" . (== 2147483647)
-  rowCounts >>= check "future schema was reset" . (== [4,3,3])
+  rowCounts >>= check "future schema was reset" . (== [4, 3, 3])
   raw $ \db -> SQL.execute_ db (fromStringQuery initial)
-  withLedger path Export $ \db -> verify db [first,older,separate,emptyActivity]
+  withLedger path Export $ \db -> verify db [first, older, separate, emptyActivity]
   where
     fromStringQuery n = SQL.Query (read (show ("PRAGMA user_version = " ++ show n)))

@@ -1,14 +1,15 @@
 module ExportOwner (main) where
-import Auditor.Config (Mode(..))
-import Auditor.Language (Observation(..), Method(..))
+
+import Auditor.Config (Mode (..))
+import Auditor.Language (Method (..), Observation (..))
 import Auditor.Ledger
 import Control.Concurrent (threadDelay)
-import System.Directory (doesFileExist)
 import Data.Time (fromGregorian)
+import System.Directory (doesFileExist)
 
 main :: IO ()
 main = withLedger "private-ledger.sqlite" Scan $ \ledger -> do
-  setScanStatus ledger "PrivateProject" "incomplete"
+  setScanStatus ledger "PrivateProject" Incomplete
   writeFile "ready" "ready"
   let wait = do
         done <- doesFileExist "release"
@@ -16,4 +17,4 @@ main = withLedger "private-ledger.sqlite" Scan $ \ledger -> do
   wait
   recordCommit ledger (Activity "PrivateProject" "PrivateOwnerToken" (fromGregorian 2023 1 2) "fixture" [Observation (Just "Owner") 2 1 Extension])
   setDeclaration ledger "PrivateProject" "PrivateOwnerToken" Independent
-  setScanStatus ledger "PrivateProject" "complete"
+  setScanStatus ledger "PrivateProject" Complete

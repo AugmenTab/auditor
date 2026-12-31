@@ -1,11 +1,26 @@
 {-# LANGUAGE OverloadedStrings #-}
+
 module Auditor.Config
-  ( Config, Mode(..), modeName, validEmail, loadConfig, ledgerPath, sourcePaths, authorNames
-  , authorEmails, coAuthors, excluded, languageOverride, modeOn ) where
+  ( Config,
+    Mode (..),
+    modeName,
+    parseMode,
+    validEmail,
+    loadConfig,
+    ledgerPath,
+    sourcePaths,
+    authorNames,
+    authorEmails,
+    coAuthors,
+    excluded,
+    languageOverride,
+    modeOn,
+  )
+where
 
 import Control.Applicative ((<|>))
-import Control.Monad (foldM, unless, when)
-import Data.Aeson (FromJSON, Key, Object, Value, decodeStrict', withObject, (.:), (.:!), (.!=))
+import Control.Monad (foldM_, unless, when)
+import Data.Aeson (FromJSON, Key, Object, Value, decodeStrict', withObject, (.!=), (.:), (.:!))
 import Data.Aeson.Types (Parser, parseEither)
 import qualified Data.ByteString as BS
 import Data.Char (isAlphaNum, isAscii, isDigit, isSpace)
@@ -13,7 +28,7 @@ import Data.List (find, foldl', isPrefixOf, tails)
 import qualified Data.Map.Strict as Map
 import Data.Time (Day, defaultTimeLocale, parseTimeM)
 import System.Directory (makeAbsolute)
-import System.FilePath ((</>), joinPath, splitDirectories, takeDirectory)
+import System.FilePath (joinPath, splitDirectories, takeDirectory, (</>))
 import System.IO.Error (tryIOError)
 
 data Mode = Independent | AIAssisted deriving (Eq, Ord, Show)
@@ -22,20 +37,27 @@ modeName :: Mode -> String
 modeName Independent = "independent"
 modeName AIAssisted = "ai-assisted"
 
-data Range = Range Day Day Mode
-data Source = Source String [FilePath] (Maybe Mode) [Range]
+data Range = Range {starts :: Day, ends :: Day, declaredMode :: Mode}
+
+data Source = Source
+  { sourceKey :: String,
+    clonePaths :: [FilePath],
+    fallbackMode :: Maybe Mode,
+    modeRanges :: [Range]
+  }
+
 data Config = Config
-  { ledgerPath :: FilePath
-  , sources :: [Source]
-  , authorNames :: [String]
-  , authorEmails :: [String]
-  , coAuthors :: Bool
-  , exclusions :: [String]
-  , languages :: [(FilePath, String)]
+  { ledgerPath :: FilePath,
+    sources :: [Source],
+    authorNames :: [String],
+    authorEmails :: [String],
+    coAuthors :: Bool,
+    exclusions :: [String],
+    languages :: [(FilePath, String)]
   }
 
 sourcePaths :: Config -> [(String, [FilePath])]
-sourcePaths c = [(key, paths) | Source key paths _ _ <- sources c]
+sourcePaths c = [(sourceKey s, clonePaths s) | s <- sources c]
 
 excluded :: Config -> FilePath -> Bool
 excluded c = any (`elem` exclusions c) . splitDirectories
@@ -45,9 +67,9 @@ languageOverride c path = lookup path (languages c)
 
 modeOn :: Config -> String -> Day -> Maybe Mode
 modeOn c key day = do
-  Source _ _ fallback ranges <- find (\(Source k _ _ _) -> k == key) (sources c)
-  let match (Range start end _) = start <= day && day <= end
-  (\(Range _ _ mode) -> mode) <$> find match ranges <|> fallback
+  source <- find ((== key) . sourceKey) (sources c)
+  let match range = starts range <= day && day <= ends range
+  declaredMode <$> find match (modeRanges source) <|> fallbackMode source
 
 loadConfig :: FilePath -> IO (Either String Config)
 loadConfig file = do
@@ -86,31 +108,32 @@ parseConfig base = withObject "configuration" $ \obj -> do
   consistent "conflicting language assignments" rules
   pure config
 
-consistent :: (Ord k, Eq v) => String -> [(k,v)] -> Parser ()
+consistent :: (Ord k, Eq v) => String -> [(k, v)] -> Parser ()
 consistent message entries = do
   let insert seen (key, value) = case Map.lookup key seen of
         Just old | old /= value -> fail message
         _ -> pure (Map.insert key value seen)
-  _ <- foldM insert Map.empty entries
-  pure ()
+  foldM_ insert Map.empty entries
 
 nonblank :: String -> Bool
-nonblank s = any (not . isSpace) s && '\0' `notElem` s
+nonblank s = not (all isSpace s) && '\0' `notElem` s
 
 validEmail :: String -> Bool
 validEmail email = case break (== '@') email of
-  (user, '@':domain) -> length email <= 254 && length user <= 64
-    && dotted (all (\c -> asciiWord c || c `elem` ("!#$%&'*+-/=?^_`{|}~" :: String))) user
-    && dotted label domain
+  (user, '@' : domain) ->
+    length email <= 254 && length user <= 64
+      && dotted (all (\c -> asciiWord c || c `elem` ("!#$%&'*+-/=?^_`{|}~" :: String))) user
+      && dotted label domain
   _ -> False
   where
     asciiWord c = isAscii c && isAlphaNum c
-    label s = length s <= 63 && head s /= '-' && last s /= '-'
-              && all (\c -> asciiWord c || c == '-') s
+    label s =
+      length s <= 63 && head s /= '-' && last s /= '-'
+        && all (\c -> asciiWord c || c == '-') s
     dotted valid s = case break (== '.') s of
       ([], _) -> False
       (part, []) -> valid part
-      (part, _:rest) -> valid part && dotted valid rest
+      (part, _ : rest) -> valid part && dotted valid rest
 
 -- Resolve lexically so even a missing clone has stable path ownership.
 localPath :: FilePath -> String -> FilePath -> Parser FilePath
@@ -123,13 +146,25 @@ localPath base field path = do
   pure $ "/" </> joinPath (reverse (foldl' step [] (splitDirectories (base </> path))))
 
 local :: FilePath -> Bool
-local path = ':' `notElem` takeWhile (/= '/') path
-  && not ("//" `isPrefixOf` path || "\\\\" `isPrefixOf` path)
+local path =
+  ':' `notElem` takeWhile (/= '/') path
+    && not ("//" `isPrefixOf` path || "\\\\" `isPrefixOf` path)
 
 defaultExclusions :: [String]
 defaultExclusions =
-  [ "generated", "build", "dist", "dist-newstyle", "target", "vendor", "node_modules"
-  , "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock" ]
+  [ "generated",
+    "build",
+    "dist",
+    "dist-newstyle",
+    "target",
+    "vendor",
+    "node_modules",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "Cargo.lock",
+    "poetry.lock"
+  ]
 
 component :: String -> Bool
 component s = nonblank s && s /= "." && s /= ".." && '/' `notElem` s && '\\' `notElem` s
@@ -139,7 +174,8 @@ parseLanguage = withObject "languages rule" $ \obj -> do
   path <- obj .: "path"
   language <- obj .: "language"
   let parts = splitDirectories path
-  unless (local path && all component parts && joinPath parts == path && nonblank path)
+  unless
+    (local path && all component parts && joinPath parts == path && nonblank path)
     (fail "invalid repository-relative language path")
   unless (nonblank language) (fail "blank language")
   pure (path, language)
@@ -153,11 +189,12 @@ parseSource base = withObject "source" $ \obj -> do
   fallback <- obj .:! "default" >>= traverse parseMode
   ranges <- setting obj "ranges" [] >>= mapM parseRange
   let conflict (Range a b x) (Range c d y) = x /= y && a <= d && c <= b
-  when (or [any (conflict r) rest | r : rest <- tails ranges])
+  when
+    (or [any (conflict r) rest | r : rest <- tails ranges])
     (fail "conflicting overlapping source ranges")
   pure (Source key paths fallback ranges)
 
-parseMode :: String -> Parser Mode
+parseMode :: MonadFail m => String -> m Mode
 parseMode "independent" = pure Independent
 parseMode "ai-assisted" = pure AIAssisted
 parseMode _ = fail "unsupported authorship mode"

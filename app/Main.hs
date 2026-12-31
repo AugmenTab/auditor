@@ -1,17 +1,17 @@
 module Main (main) where
 
 import qualified Auditor as CLI
-import Auditor.Scan (scan)
 import Auditor.Config (Config, ledgerPath, loadConfig)
-import Auditor.Ledger (Operation(Export), backup, withLedger)
+import Auditor.Ledger (Operation (Export), backup, withLedger)
+import Auditor.Scan (scan)
 import Auditor.Summary (summaryJSON)
 import Control.Exception (IOException, bracketOnError, catch, finally)
 import qualified Data.ByteString.Lazy as Bytes
 import qualified Database.SQLite.Simple as SQL
-import System.Directory (canonicalizePath, doesDirectoryExist, doesPathExist, removeFile, renameFile)
-import System.IO (hClose, openBinaryTempFile)
 import Options.Applicative (execParser)
+import System.Directory (canonicalizePath, doesDirectoryExist, doesPathExist, removeFile, renameFile)
 import System.Exit (die)
+import System.IO (hClose, openBinaryTempFile)
 
 main :: IO ()
 main = do
@@ -39,22 +39,27 @@ exportLedger version config = run `catch` databaseFailure `catch` outputFailure
       sidecars <- mapM (doesPathExist . (snapshot ++)) ["-wal", "-shm", "-journal"]
       blockedDB <- doesDirectoryExist snapshot
       blockedJSON <- doesDirectoryExist summary
-      if or sidecars || blockedDB then pure (Left "Export blocked. Use a directory clear of snapshot.sqlite and its sidecars.")
-      else if blockedJSON then pure (Left "Export blocked. A directory occupies summary.json.")
-      else do
-        stage summary $ \json -> stage snapshot $ \db -> do
-          backup ledger db
-          summaryJSON version ledger >>= Bytes.writeFile json
-        pure (Right ())
+      if or sidecars || blockedDB
+        then pure (Left "Export blocked. Use a directory clear of snapshot.sqlite and its sidecars.")
+        else
+          if blockedJSON
+            then pure (Left "Export blocked. A directory occupies summary.json.")
+            else do
+              stage summary $ \json -> stage snapshot $ \db -> do
+                backup ledger db
+                summaryJSON version ledger >>= Bytes.writeFile json
+              pure (Right ())
     databaseFailure err
       | SQL.sqlError err `elem` [SQL.ErrorBusy, SQL.ErrorLocked] =
-          pure (Left "Ledger busy. Retry after the active operation finishes.")
+        pure (Left "Ledger busy. Retry after the active operation finishes.")
       | otherwise = pure (Left "Export failed. Check the ledger and available snapshot space.")
     outputFailure :: IOException -> IO (Either String ())
     outputFailure _ = pure (Left "Export failed. Check the ledger, snapshot.sqlite and summary.json destinations, permissions and free space.")
 
 -- Keep temporary files private and on the same filesystem as their destinations.
 stage :: FilePath -> (FilePath -> IO ()) -> IO ()
-stage name action = bracketOnError (openBinaryTempFile "." name)
-  (\(path, handle) -> hClose handle `finally` removeFile path)
-  (\(path, handle) -> hClose handle >> action path >> renameFile path name)
+stage name action =
+  bracketOnError
+    (openBinaryTempFile "." name)
+    (\(path, handle) -> hClose handle `finally` removeFile path)
+    (\(path, handle) -> hClose handle >> action path >> renameFile path name)
