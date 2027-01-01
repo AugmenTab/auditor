@@ -243,6 +243,24 @@ Deliver the third command, `serve`, and the minimal UI described in section 7. E
 
 When useful, support external consumers of the documented summaries, improve language classification, package the binary for additional architectures, and document optional OS-level cron/systemd configuration. Automatic ingestion of trusted coding-agent attribution could be considered later, but it must feed the same two-category model. Do not introduce an application-managed scheduler or server dependency. A public profile card, external hosting or any larger feature requires a separate product decision.
 
+### Proposed — metrics by AI service
+
+Status: proposed, not scheduled or designed in detail.
+
+Track which AI service assisted each AI-assisted commit, such as Claude, Codex or Copilot, plus the model and version when known. Report the section 6.5 activity metrics by service, model and version.
+
+- **Timing.** Record the service before the first real preservation scan. Auditor currently keeps only whether an AI address matched, and it never re-examines a recorded commit. Commits scanned earlier would lack these details and any `Assisted-by` match, and recovering them would need the original repositories.
+- **Configuration.** Map each configured AI address to a service name. One service can use several addresses. Addresses match exactly, including letter case.
+- **Model and version.** Read them from the trailer's display name. For example, `Claude Opus 5.6` gives service Claude, model Opus and version 5.6. Leave either one unknown when the trailer does not state it, as with `Copilot`. Never guess from dates.
+- **`Assisted-by` trailers.** Count them as AI assistance, like a matched `Co-authored-by`. They may hold only a name, such as `Assisted-by: Claude Code`, so match exact configured names as well as addresses. They never make a commit eligible.
+- **Storage.** Keep only the recognized service, model and version, never the address, raw trailer text or message. Section 6.4 currently forbids storing an agent name, so that rule needs an explicit exception.
+- **Counting.** A commit can credit several services or models. Count it under each one, and use the union for AI-assisted totals so nothing is counted twice.
+- **Unknown service.** Work marked AI-assisted by a declaration or the fallback mode, without a matching trailer, has no known service. Report it separately.
+
+### Proposed — malformed author addresses
+
+Status: proposed. Git records whatever address was configured, including typos such as `dev.example.test` or `dev@exa=mple.test`. Auditor rejects these as author aliases, so the commits are skipped. Allow an exact, explicitly configured alias even when it is not a valid address. Settle this before the first real preservation scan as well.
+
 ## 9. Implementation and verification
 
 - Use synthetic or explicitly authorized, non-sensitive test fixtures, not proprietary repository contents or real private activity data.
