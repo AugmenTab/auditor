@@ -3,6 +3,8 @@
   "names": ["Casey Example"],
   "emails": ["casey@example.test"],
   "coAuthors": true,
+  "aiCoAuthorEmails": ["claude@example.test", "codex@example.test"],
+  "fallbackMode": "independent",
   "sources": [
     {
       "id": "demo",

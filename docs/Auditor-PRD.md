@@ -1,7 +1,7 @@
 # Auditor — Product Requirements Document
 
 **Date:** 28 December 2026  
-**Status:** Archival specification, revised 31 December 2026
+**Status:** Archival specification, revised 1 January 2027
 **Priority:** 0.1 archival release only
 
 Auditor 0.1 is a standalone Haskell CLI. Later releases below describe roadmap context only. Library and framework discovery remains deferred indefinitely.
@@ -142,7 +142,9 @@ Only two substantive categories are supported:
 
 Git author identity alone cannot establish authorship mode. An unspecified record has no mode assigned; it is reported separately as unclassified activity, not silently cast into one of the two categories.
 
-Support repository defaults and explicit date ranges within each repository. A matching range takes precedence over the repository default. Reject conflicting overlapping ranges. Leave unmatched activity unassigned. Do not infer assistance from dates or assume unreviewed automated activity qualifies. No per-commit overrides in 0.1.
+Support repository defaults and explicit date ranges within each repository. A matching range takes precedence over the repository default. Reject conflicting overlapping ranges. Below both, a retained match between a valid co-author trailer and an exact configured AI address means AI-assisted. An optional global fallback mode comes last. Leave unmatched activity unassigned.
+
+Record the trailer result once per commit, separately from the effective mode, as matched, checked without a match, or unchecked. Keep it when a declaration overrides it, when configuration changes and after the repository disappears. AI identities never make a commit eligible. Store no address, agent name or message. Treat undecodable evidence as incomplete coverage. Do not infer assistance from dates or assume unreviewed automated activity qualifies. No per-commit overrides in 0.1.
 
 Store or apply these declarations independently from immutable imported line counts. Updating a classification should change the applicable breakdown without creating new activity, and must remain possible for already imported records even after the original repository disappears. The config plus the existing scanner may provide this workflow; no extra CLI command or elaborate audit log is required. Individual lines and mixed-mode contributions need not be split. The interface must document that mode labels are self-reported or based on explicitly supplied evidence, not forensic truth.
 
@@ -179,7 +181,7 @@ The minimal conceptual model is logical repositories/sources, qualifying commits
 
 - Keep database, local config and exports out of public Git repositories; never log sensitive data to shared CI, PRs, or external service calls.
 - Store only permitted identifiers needed to recognize already processed commits; use source aliases or redaction where repository names are sensitive. Private data stays local unless the user explicitly authorizes a particular transfer.
-- Export requires a valid, existing ledger. Rejected inputs must leave previous exports intact. Preserve initialized zero-activity ledgers. Scans migrate v1 to v2 transactionally. Keep earlier methods, rule versions and unresolved volumes unknown when never recorded.
+- Export requires a valid, existing ledger. Rejected inputs must leave previous exports intact. Preserve initialized zero-activity ledgers. Scans migrate v1 and v2 to v3 transactionally. Keep earlier methods, rule versions and unresolved volumes unknown when never recorded.
 - After scanning, produce a consistent SQLite snapshot using a supported backup method. Never blindly copy a database with uncheckpointed transactions. The snapshot is private and must restore independently of source repositories.
 - Also produce one sanitized, versioned JSON summary through the required Fleece schemas. Include UTC, metric definitions, rule versions, coverage limitations, the three metrics and authorship breakdowns. Include churn only for languages. Exclude project identifiers, paths, commit identifiers, personal details and source text. V1 describes the running classifier. V2 also reports historical method and version counts, known unresolved volume, unknown legacy commit count and local language metadata. No CSV, selectable scopes or export filters in 0.1.
 - Document and test a backup-and-restore procedure into a fresh location, with source repos absent; records and metrics must survive. Recommend a verified off-device copy using already available storage, under the user's control. No cloud account, upload, or purchase is required.

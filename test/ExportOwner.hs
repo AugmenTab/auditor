@@ -1,6 +1,6 @@
 module ExportOwner (main) where
 
-import Auditor.Config (Mode (..))
+import Auditor.Config (AgentCheck (..), Mode (..))
 import Auditor.Language (Method (..), Observation (..))
 import Auditor.Ledger
 import Control.Concurrent (threadDelay)
@@ -15,6 +15,6 @@ main = withLedger "private-ledger.sqlite" Scan $ \ledger -> do
         done <- doesFileExist "release"
         if done then pure () else threadDelay 20000 >> wait
   wait
-  recordCommit ledger (Activity "PrivateProject" "PrivateOwnerToken" (fromGregorian 2023 1 2) "fixture" [Observation (Just "Owner") 2 1 Extension])
+  recordCommit ledger (Activity "PrivateProject" "PrivateOwnerToken" (fromGregorian 2023 1 2) Unchecked Nothing "fixture" [Observation (Just "Owner") 2 1 Extension])
   setDeclaration ledger "PrivateProject" "PrivateOwnerToken" Independent
   setScanStatus ledger "PrivateProject" Complete

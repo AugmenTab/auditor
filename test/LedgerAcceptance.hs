@@ -2,7 +2,7 @@
 
 module LedgerAcceptance (main) where
 
-import Auditor.Config (Mode (..))
+import Auditor.Config (AgentCheck (..), Mode (..))
 import Auditor.Language (Method (..), Observation (..))
 import Auditor.Ledger
 import Control.Exception (SomeException, bracket, displayException, try)
@@ -59,10 +59,10 @@ b = replicate 40 'b'
 c = replicate 40 'c'
 
 first, older, separate, emptyActivity :: Activity
-first = Activity "sourceA" a (fromGregorian 2025 2 1) "fixture" [Observation (Just "Haskell") 9 2 Extension]
-older = Activity "sourceA" b (fromGregorian 2019 12 31) "fixture" [Observation (Just "Haskell") 0 4 Extension]
-separate = Activity "sourceB" a (fromGregorian 2025 2 1) "fixture" [Observation (Just "HTML") 3 0 Extension]
-emptyActivity = Activity "sourceA" c (fromGregorian 2020 1 1) "fixture" []
+first = Activity "sourceA" a (fromGregorian 2025 2 1) Unchecked Nothing "fixture" [Observation (Just "Haskell") 9 2 Extension]
+older = Activity "sourceA" b (fromGregorian 2019 12 31) Unchecked Nothing "fixture" [Observation (Just "Haskell") 0 4 Extension]
+separate = Activity "sourceB" a (fromGregorian 2025 2 1) Unchecked Nothing "fixture" [Observation (Just "HTML") 3 0 Extension]
+emptyActivity = Activity "sourceA" c (fromGregorian 2020 1 1) Unchecked Nothing "fixture" []
 
 verify :: Ledger -> [Activity] -> IO ()
 verify db expected = do
@@ -117,7 +117,7 @@ main = do
     writeOne db separate
     writeOne db emptyActivity
     writeOne db first
-    writeOne db (Activity "sourceA" a (fromGregorian 2025 2 1) "fixture" [Observation (Just "Haskell") 999 999 Extension])
+    writeOne db (Activity "sourceA" a (fromGregorian 2025 2 1) Unchecked Nothing "fixture" [Observation (Just "Haskell") 999 999 Extension])
     completed db "sourceA" c >>= check "empty activity was not completed"
     setDeclaration db "sourceA" a Independent
     setScanStatus db "sourceA" Complete

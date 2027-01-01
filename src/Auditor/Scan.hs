@@ -82,12 +82,12 @@ coordinate config prepare detect = catchJust synchronous run failure
           then pure initial
           else prepare (nub paths) active $ \extract ->
             foldM (accumulate (ingest ledger source extract)) initial pending
-      -- Stored days remain authoritative even when the source is missing.
+      -- Stored days and evidence stay authoritative even when the source is missing.
       reconcileDeclarations ledger source (modeOn config source)
       when (Set.null (problems report)) (setScanStatus ledger source Complete)
       pure report
 
-    ingest ledger source extract (Pending token day aliases) = do
+    ingest ledger source extract (Pending token day agent aliases) = do
       changes <- tryAliases extract token aliases
       case changes of
         Left _ -> pure (problem "Historical object or diff unavailable. Restore missing objects locally.")
@@ -102,6 +102,8 @@ coordinate config prepare detect = catchJust synchronous run failure
                   { activitySource = source,
                     activityToken = token,
                     activityDay = day,
+                    activityAgent = agent,
+                    activityMode = modeOn config source agent day,
                     activityRule = version,
                     observations = rows
                   }

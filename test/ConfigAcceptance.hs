@@ -30,13 +30,20 @@ main = do
   check "exact identities" (authorNames c == ["Ada Example"] && authorEmails c == ["Ada@example.test", "a@example.test"] && coAuthors c)
   check "default exclusions" (all (excluded c) ["src/vendor/F.hs", "dist/a", "generated/a", "package-lock.json"] && not (excluded c "src/vendorized/F.hs"))
   check "exact language override" (languageOverride c "src/odd.m" == Just "Mercury" && isNothing (languageOverride c "other/odd.m"))
-  let mode = modeOn c "s"
+  let mode = modeOn c "s" Matched
   check "inclusive range" (all ((== Just AIAssisted) . mode) [fromGregorian 2024 2 28, fromGregorian 2024 2 29, fromGregorian 2024 3 2])
   check "source default" (mode (fromGregorian 2024 3 3) == Just Independent)
-  check "no inferred mode" (isNothing (modeOn c "t" (fromGregorian 2024 2 29)))
+  check "no agents or fallback by default" (null (agentEmails c) && isNothing (modeOn c "t" Unchecked (fromGregorian 2024 2 29)))
+  check "no inferred mode" (isNothing (modeOn c "t" NoMatch (fromGregorian 2024 2 29)))
   d <- readFixture (src ++ ",\"names\":[\"Only Name\"],\"exclusions\":[\"scratch\"]")
   check "name only and default coauthor" (not (coAuthors d) && null (authorEmails d))
   check "replace exclusions" (excluded d "src/scratch/x" && not (excluded d "vendor/x"))
   e <- readFixture "\"sources\":[{\"id\":\"s\",\"paths\":[\"new\"]}],\"emails\":[\"e@example.test\"],\"coAuthors\":false,\"exclusions\":[]"
   check "relocation" (sourcePaths e == [("s", ["/tmp/settings/new"])])
+  f <- readFixture (src ++ ",\"emails\":[\"dev@example.test\"],\"aiCoAuthorEmails\":[\"claude@example.test\",\"codex@example.test\"],\"fallbackMode\":\"independent\"")
+  let resolve key agent = modeOn f key agent (fromGregorian 2024 2 29)
+  check "agent addresses stay separate from aliases" (agentEmails f == ["claude@example.test", "codex@example.test"] && authorEmails f == ["dev@example.test"])
+  check "range wins over evidence and fallback" (all ((== Just AIAssisted) . resolve "s") [Unchecked, NoMatch, Matched])
+  check "source default wins over evidence" (modeOn f "s" Matched (fromGregorian 2024 3 3) == Just Independent)
+  check "evidence wins over fallback" (map (resolve "t") [Matched, NoMatch, Unchecked] == [Just AIAssisted, Just Independent, Just Independent])
   check "email only and disable defaults" (null (authorNames e) && not (coAuthors e) && not (excluded e "vendor/x"))

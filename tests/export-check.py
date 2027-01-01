@@ -35,9 +35,9 @@ def records(path):
     flags = 'mode=rw' if path == ledger else 'mode=ro&immutable=1'
     with closing(sqlite3.connect(f'{path.as_uri()}?{flags}',uri=True)) as db:
         assert db.execute('pragma integrity_check').fetchall() == [('ok',)]
-        assert db.execute('pragma user_version').fetchone() == (2,)
+        assert db.execute('pragma user_version').fetchone() == (3,)
         assert not db.execute('pragma foreign_key_check').fetchall()
-        return {t:sorted(db.execute('select * from '+t).fetchall()) for t in ['sources','commits','language_counts','declarations','classification_runs','classifications']}
+        return {t:sorted(db.execute('select * from '+t).fetchall()) for t in ['sources','commits','language_counts','declarations','classification_runs','classifications','co_author_checks']}
 
 run('bash','-euc', '''git init -q -b main PrivateRepo
 cd PrivateRepo
@@ -140,16 +140,18 @@ with subprocess.Popen(['stdbuf','-oL','sqlite3',ledger.name],
     finally:
         writer_lock.communicate('ROLLBACK;\n', timeout=10)
 
-# A downgraded marker must not turn recorded provenance into unknowns.
-for omitted in [None, 'classification_runs', 'classifications']:
-    path = root / f'downgraded-{omitted}'
+# A wrong marker must not turn recorded evidence into unknowns. Any one
+# table from a later schema contradicts an older marker.
+later = ['classifications', 'classification_runs', 'co_author_checks']
+for marker, kept in [(1, later), *[(1, [t]) for t in later], (2, later), (3, later[:2]), (3, later[2:])]:
+    path = root / f'marked-{marker}-{"-".join(kept)}'
     shutil.copyfile(snap, path)
     with closing(sqlite3.connect(path)) as db:
         assert db.execute('select count(*) from classifications').fetchone()[0] > 0
         db.execute('pragma foreign_keys=off')
-        if omitted:
+        for omitted in set(later) - set(kept):
             db.execute('drop table ' + omitted)
-        db.execute('pragma user_version=1')
+        db.execute(f'pragma user_version={marker}')
         db.commit()
     original = path.read_bytes()
     configure(ledger=path.name)

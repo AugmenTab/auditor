@@ -22,7 +22,7 @@ module Auditor.Ledger
   )
 where
 
-import Auditor.Config (Mode, modeName, parseMode)
+import Auditor.Config (AgentCheck (..), Mode, modeName, parseMode)
 import Auditor.Language (Observation (..), methodName)
 import Auditor.Ledger.Schema
 import Control.Exception (mask, onException)
@@ -48,6 +48,8 @@ data Activity = Activity
   { activitySource :: String,
     activityToken :: String,
     activityDay :: Day,
+    activityAgent :: AgentCheck,
+    activityMode :: Maybe Mode,
     activityRule :: String,
     observations :: [Observation]
   }
@@ -145,8 +147,13 @@ recordCommit ledger@(Ledger conn) activity = atomic ledger $ do
         anyConflict
         onConflictDoNothing
   inserted <- SQL.changes conn
-  when (inserted > 0) $
+  when (inserted > 0) $ do
+    forM_ (activityMode activity) (setDeclaration ledger (activitySource activity) (activityToken activity))
     runBeamSqlite conn $ do
+      -- A missing row means unchecked, never a negative result.
+      runInsert $
+        insert (dbCoAuthorChecks schema) $
+          insertValues [Check s t (agent == Matched) | let agent = activityAgent activity, agent /= Unchecked]
       runInsert $ insert (dbClassificationRuns schema) (insertValues [Run s t (pack (activityRule activity))])
       runInsert $
         insert (dbLanguageCounts schema) $
@@ -207,15 +214,17 @@ setDeclaration (Ledger conn) source token mode =
         (conflictingFields primaryKey)
         (onConflictUpdateInstead declarationMode)
 
-reconcileDeclarations :: Ledger -> String -> (Day -> Maybe Mode) -> IO ()
+-- Each commit resolves with its own retained evidence and UTC date.
+reconcileDeclarations :: Ledger -> String -> (AgentCheck -> Day -> Maybe Mode) -> IO ()
 reconcileDeclarations ledger@(Ledger conn) source resolve = atomic ledger $ do
   rows <-
     SQL.query
       conn
-      "SELECT token, day, mode FROM commits LEFT JOIN declarations USING(source, token) WHERE source = ?"
+      "SELECT token, day, matched, mode FROM commits LEFT JOIN co_author_checks USING(source, token) \
+      \LEFT JOIN declarations USING(source, token) WHERE source = ?"
       (SQL.Only source)
-  forM_ rows $ \(token, day, current) ->
-    case resolve day of
+  forM_ rows $ \(token, day, matched, current) ->
+    case resolve (maybe Unchecked (\found -> if found then Matched else NoMatch) matched) day of
       desired | fmap modeName desired == current -> pure ()
       Just mode -> setDeclaration ledger source token mode
       Nothing -> SQL.execute conn "DELETE FROM declarations WHERE source = ? AND token = ?" (source, token)

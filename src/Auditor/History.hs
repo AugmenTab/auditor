@@ -10,6 +10,7 @@ import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlphaNum, isAscii, isSpace, toLower)
 import Data.Either (fromRight)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified Data.Text as T
 import Data.Text.Encoding (decodeUtf8')
 import Data.Time (Day, utctDay)
@@ -19,18 +20,21 @@ import Text.Read (readMaybe)
 
 data HistoryIssue = MissingSource | Shallow | HistoryFailure deriving (Eq)
 
-type History = (Map.Map String Day, [HistoryIssue])
+type Entries = Map.Map String (Day, AgentCheck)
+
+type History = (Entries, [HistoryIssue])
 
 enumerateHistory :: Config -> Ledger -> IO ([(String, String, Day)], [String])
 enumerateHistory config ledger = do
   results <- forM (sourcePaths config) $ \(source, paths) -> do
     (pending, issues) <- sourceCoverage True config ledger source paths
-    pure ([(source, token, day) | Pending token day _ <- pending], [source | not (null issues)])
+    pure ([(source, token, day) | Pending token day _ _ <- pending], [source | not (null issues)])
   pure (concatMap fst results, concatMap snd results)
 
 data Pending = Pending
   { pendingToken :: String,
     pendingDay :: Day,
+    pendingAgent :: AgentCheck,
     candidatePaths :: [FilePath]
   }
 
@@ -38,21 +42,22 @@ sourceCoverage :: Bool -> Config -> Ledger -> String -> [FilePath] -> IO ([Pendi
 sourceCoverage includeMerges config ledger source paths = do
   done <- completedTokens ledger source
   histories <- forM paths $ \path -> do
-    (entries, bad) <- repository includeMerges config path
-    let pending = Map.withoutKeys entries done
-    pure (Map.mapWithKey (\token day -> Pending token day [path]) pending, bad)
+    (entries, bad) <- repository includeMerges config done path
+    pure (Map.mapWithKey (\token (day, agent) -> Pending token day agent [path]) entries, bad)
+  -- A token addresses the full commit, so aliases agree on everything but paths.
   let combine x y = x {candidatePaths = candidatePaths x ++ candidatePaths y}
   pure (Map.elems (Map.unionsWith combine (map fst histories)), concatMap snd histories)
 
-repository :: Bool -> Config -> FilePath -> IO History
-repository includeMerges config path = do
+repository :: Bool -> Config -> Set.Set String -> FilePath -> IO History
+repository includeMerges config done path = do
   result <- tryIOError $ do
     -- An explicit git directory also supports bare repositories and gitfiles,
     -- without searching an unavailable path's parents for a different repo.
     dir <- gitDirectory path
     let run = git dir
     (ok, shallow) <- run ["rev-parse", "--is-shallow-repository"]
-    let format = "%H%x00%at%x00%an%x00%ae%x00" ++ if coAuthors config then "%B" else ""
+    let inspect = coAuthors config || not (null (agentEmails config))
+        format = "%H%x00%at%x00%an%x00%ae%x00" ++ if inspect then "%B" else ""
     (clean, bytes) <-
       run $
         ["log"] ++ ["--no-merges" | not includeMerges]
@@ -65,7 +70,7 @@ repository includeMerges config path = do
                "-z",
                "--format=" ++ format
              ]
-    let (entries, malformed) = records config (not clean) bytes
+    let (entries, malformed) = records config done (not clean) bytes
     pure
       ( entries,
         [MissingSource | not ok] ++ [Shallow | shallow == "true\n"]
@@ -75,35 +80,44 @@ repository includeMerges config path = do
 
 -- Each tformat record ends in NUL (-z), including the final record. Only
 -- decode fields needed for attribution, after separating the raw bytes.
-records :: Config -> Bool -> B.ByteString -> (Map.Map String Day, Bool)
-records config incomplete = go Map.empty incomplete . B.split '\0'
+-- Completed commits need no further evidence, readable or not.
+records :: Config -> Set.Set String -> Bool -> B.ByteString -> (Entries, Bool)
+records config done incomplete = go Map.empty incomplete . B.split '\0'
   where
     go found bad [] = (found, bad)
     go found bad [""] = (found, bad)
-    go found bad (token : stamp : name : email : message : rest@(_ : _)) =
-      case (readMaybe (B.unpack stamp) :: Maybe Integer, qualifies name email message) of
-        (_, Just False) -> go found bad rest
-        (Just seconds, Just True) ->
-          let day = utctDay (posixSecondsToUTCTime (fromInteger seconds))
-           in go (Map.insert (B.unpack token) day found) bad rest
-        _ -> go found True rest
+    go found bad (token : stamp : name : email : message : rest@(_ : _))
+      | Set.member (B.unpack token) done = go found bad rest
+      | otherwise =
+        case (readMaybe (B.unpack stamp) :: Maybe Integer, qualifies name email credits, agentCheck credits) of
+          (_, Just False, _) -> go found bad rest
+          (Just seconds, Just True, Just agent) ->
+            let day = utctDay (posixSecondsToUTCTime (fromInteger seconds))
+             in go (Map.insert (B.unpack token) (day, agent) found) bad rest
+          _ -> go found True rest
+      where
+        -- Nothing means the message cannot be decoded.
+        credits = either (const Nothing) (Just . trailers) (decodeUtf8' message)
     go found _ _ = (found, True)
 
-    qualifies name email message
+    qualifies name email credits
       | direct == Just True = Just True
       | not (coAuthors config) = direct
-      | otherwise = case decodeUtf8' message of
-        Right text
-          | any (uncurry matches) (trailers text) -> Just True
-          | otherwise -> direct
-        Left _ -> Nothing
+      | otherwise = credits >>= \pairs -> if any (uncurry matches) pairs then Just True else direct
       where
         direct
+          | isAgent (B.unpack email) = Just False
           | preferEmail (B.null email) = (`elem` authorEmails config) <$> decode email
           | otherwise = (`elem` authorNames config) <$> decode name
+    -- Independent of eligibility. Evaluate strictly to release the message.
+    agentCheck credits
+      | null (agentEmails config) = Just Unchecked
+      | otherwise = credits >>= \pairs -> Just $! if any (isAgent . snd) pairs then Matched else NoMatch
+    isAgent = (`elem` agentEmails config)
     decode = either (const Nothing) (Just . T.unpack) . decodeUtf8'
     preferEmail empty = not (empty || null (authorEmails config))
     matches name email
+      | isAgent email = False
       | preferEmail (null email) = email `elem` authorEmails config
       | otherwise = name `elem` authorNames config
 
