@@ -103,6 +103,17 @@ instance Table ClassificationT where
       <*> classificationLanguage
       <*> classificationMethod
 
+data CheckT f = Check
+  { checkSource :: C f Text,
+    checkToken :: C f Text,
+    checkMatched :: C f Bool
+  }
+  deriving (Generic, Beamable)
+
+instance Table CheckT where
+  data PrimaryKey CheckT f = CheckKey (C f Text) (C f Text) deriving (Generic, Beamable)
+  primaryKey = CheckKey <$> checkSource <*> checkToken
+
 data LedgerDb f = LedgerDb
   { dbSources :: f (TableEntity SourceT),
     dbCommits :: f (TableEntity CommitT),
@@ -110,6 +121,7 @@ data LedgerDb f = LedgerDb
     dbTechnologyEvidence :: f (TableEntity EvidenceT),
     dbClassificationRuns :: f (TableEntity RunT),
     dbClassifications :: f (TableEntity ClassificationT),
+    dbCoAuthorChecks :: f (TableEntity CheckT),
     dbDeclarations :: f (TableEntity DeclarationT)
   }
   deriving (Generic, Database Sqlite)
@@ -125,10 +137,11 @@ migrate conn = do
     0 -> do
       [SQL.Only objects] <- SQL.query_ conn "SELECT count(*) FROM sqlite_master"
       if (objects :: Int) == 0
-        then mapM_ (SQL.execute_ conn) (versionOne ++ versionTwo)
+        then mapM_ (SQL.execute_ conn) (versionOne ++ versionTwo ++ versionThree)
         else fail "Unsupported ledger version 0 in nonempty database"
-    1 -> checkVersionOne conn >> mapM_ (SQL.execute_ conn) versionTwo
-    2 -> checkTables conn (versionOne ++ versionTwo)
+    1 -> checkVersion conn >> mapM_ (SQL.execute_ conn) (versionTwo ++ versionThree)
+    2 -> checkVersion conn >> mapM_ (SQL.execute_ conn) versionThree
+    3 -> checkVersion conn
     _ -> fail ("Unsupported ledger version " ++ show version)
 
 -- Match the table definitions shipped by Auditor. A user_version alone is
@@ -139,21 +152,24 @@ checkTables conn ddl = do
   let expected = [SQL.Only statement | SQL.Query statement <- ddl, "CREATE TABLE" `Text.isPrefixOf` statement]
   unless (all (`elem` tables) expected) (fail "Invalid Auditor schema")
 
--- Schema 2 extends schema 1. A stale version marker must never hide
+-- Each schema extends the previous one. A stale version marker must never hide
 -- retained evidence or start a second migration over a partial schema.
-checkVersionOne :: SQL.Connection -> IO ()
-checkVersionOne conn = do
-  checkTables conn versionOne
-  [SQL.Only count] <-
-    SQL.query_ conn "SELECT count(*) FROM sqlite_master WHERE type='table' AND lower(name) IN ('classification_runs','classifications')"
-  unless (count == (0 :: Int)) (fail "Contradictory ledger version")
+checkAbsent :: SQL.Connection -> [String] -> IO ()
+checkAbsent conn later = do
+  tables <- SQL.query_ conn "SELECT lower(name) FROM sqlite_master WHERE type='table'"
+  unless (all (`notElem` map SQL.fromOnly tables) later) (fail "Contradictory ledger version")
 
 checkVersion :: SQL.Connection -> IO ()
 checkVersion conn = do
   [SQL.Only version] <- SQL.query_ conn "PRAGMA user_version"
   case version :: Int of
-    1 -> checkVersionOne conn
-    2 -> checkTables conn (versionOne ++ versionTwo)
+    1 -> do
+      checkTables conn versionOne
+      checkAbsent conn ["classification_runs", "classifications", "co_author_checks"]
+    2 -> do
+      checkTables conn (versionOne ++ versionTwo)
+      checkAbsent conn ["co_author_checks"]
+    3 -> checkTables conn (versionOne ++ versionTwo ++ versionThree)
     _ -> fail "Unsupported ledger version"
 
 validateExport :: SQL.Connection -> IO ()
@@ -191,4 +207,14 @@ versionTwo =
     \ CHECK((language='')=(method='unclassified')), PRIMARY KEY(source,token,language,method),\
     \ FOREIGN KEY(source,token) REFERENCES classification_runs(source,token)) WITHOUT ROWID",
     "PRAGMA user_version = 2"
+  ]
+
+-- Trailer inspection results, kept apart from the effective mode. A missing
+-- row means the commit was never checked, including all migrated commits.
+versionThree :: [SQL.Query]
+versionThree =
+  [ "CREATE TABLE co_author_checks (source TEXT NOT NULL, token TEXT NOT NULL,\
+    \ matched INTEGER NOT NULL CHECK(matched IN (0,1)), PRIMARY KEY(source,token),\
+    \ FOREIGN KEY(source,token) REFERENCES commits(source,token)) WITHOUT ROWID",
+    "PRAGMA user_version = 3"
   ]

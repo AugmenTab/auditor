@@ -3,7 +3,7 @@
 module SummaryAcceptance (main) where
 
 import Auditor (SummaryVersion (V1))
-import Auditor.Config (Mode (..))
+import Auditor.Config (AgentCheck (..), Mode (..))
 import Auditor.Language (Method (..), Observation (..), catalogRevision, ruleVersion)
 import Auditor.Ledger
 import Auditor.Summary (summaryJSON)
@@ -77,7 +77,7 @@ main = do
       rows = [language "Rust" six empty empty six, language label total (first 5000000000 1) (first 3 2) (lastDay 0 7)]
   withLedger file Scan $ \l -> do
     verify l (root 0 [])
-    let put s t date counts = recordCommit l (Activity s t date "fixture" [Observation (Just lName) x y Extension | (lName, x, y) <- counts])
+    let put s t date counts = recordCommit l (Activity s t date Unchecked Nothing "fixture" [Observation (Just lName) x y Extension | (lName, x, y) <- counts])
     put project token a [(label, 5000000000, 1)]
     put project token a [(label, 5000000000, 1)]
     put "PrivateOther" token a [(label, 3, 2)]

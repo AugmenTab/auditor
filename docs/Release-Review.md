@@ -96,6 +96,37 @@ unchanged. The ledger check rejects a v1 marker when either classification
 table is present, before migration or export. Both JSON versions exercise
 these rejection paths against existing backups.
 
+## AI co-author detection
+
+This change adds `aiCoAuthorEmails`, `fallbackMode` and ledger schema 3. Each
+newly completed commit stores whether a configured address appeared in a
+valid co-author trailer, in the same transaction as its activity, completion
+marker and initial mode. `src/Auditor/History.hs` extracts the result apart
+from eligibility, `src/Auditor/Config.hs` resolves the mode and
+`src/Auditor/Ledger.hs` re-resolves stored commits on each scan. Both JSON
+report versions keep their contracts.
+
+On 1 January 2027, all 16 verification groups, including the new `assistance`
+group, passed on Linux x86_64 with networking disabled. The Dockerfile pins
+an arm64 base image and cannot build on that host. The run used a temporary
+copy with only the digest changed, to the amd64 image of the same
+`haskell:9.6.7` index. `bash tests/verify.sh` itself was not completed. This
+change is unverified on Linux aarch64. Ormolu 0.3.1.0 and HLint 3.2.8
+reported nothing.
+
+Known limits:
+
+- Detection needs exact addresses and a final paragraph made only of trailers.
+  Git accepts some mixed paragraphs that Auditor records as no match.
+- Results are final per completed commit. Later address changes do not
+  reclassify it, and commits from older ledgers stay unchecked.
+- A qualifying commit with an undecodable message stays pending and keeps its
+  source incomplete.
+- Work authored directly by an agent, and assistance without a trailer, are
+  not detected. The fallback mode is policy, not evidence.
+
+Independent review is outstanding. No real repository or address was used.
+
 ## Scan and export measurements
 
 The timings and executable sizes below compare `f0c5868` with `8646353`.

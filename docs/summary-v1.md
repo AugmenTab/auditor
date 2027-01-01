@@ -11,13 +11,13 @@ The root object covers the full local ledger, including archived activity. All f
 | `coverage` | object | Current scan completeness and observation limits |
 | `languages` | array | One object per active language in ascending Unicode code point order, empty when there is no activity |
 
-`classification.ruleVersion` and `classification.catalogRevision` are strings identifying the rule set and language catalog in the running program. These fields identify the exporter only. Schema 2 ledgers retain historical methods and versions for newly ingested commits. Use the optional v2 report below for that evidence.
+`classification.ruleVersion` and `classification.catalogRevision` are strings identifying the rule set and language catalog in the running program. These fields identify the exporter only. Ledgers from schema 2 onward retain historical methods and versions for newly ingested commits. Use the optional v2 report below for that evidence.
 
 `coverage.incompleteSources` is the integer count of sources currently marked incomplete. A repaired source leaves this count when marked complete. Version 1 omits unresolved volumes. Even zero incomplete sources cannot guarantee full coverage. `coverage.limitation` is the string “Observed Git activity only. Missing observations do not establish inactivity.”
 
 ## Language objects
 
-`language` is the Unicode language name as stored. Four fields each contain a metrics object. `overall` covers all activity, `independent` and `ai-assisted` cover the corresponding declarations, and `unassigned` covers activity without a declaration. Each mode has its own dates and span. Modes can overlap on the same date, which counts only once in `overall`.
+`language` is the Unicode language name as stored. Four fields each contain a metrics object. `overall` covers all activity, `independent` and `ai-assisted` cover activity with that effective mode, and `unassigned` covers the rest. The mode comes from a source declaration, a recorded AI co-author match or the configured fallback, in that order. The report does not say which one applied. Each mode has its own dates and span. Modes can overlap on the same date, which counts only once in `overall`.
 
 ## Metrics objects
 

@@ -5,6 +5,7 @@ module Auditor.Config
     Mode (..),
     modeName,
     parseMode,
+    AgentCheck (..),
     validEmail,
     loadConfig,
     ledgerPath,
@@ -12,6 +13,7 @@ module Auditor.Config
     authorNames,
     authorEmails,
     coAuthors,
+    agentEmails,
     excluded,
     languageOverride,
     modeOn,
@@ -37,12 +39,16 @@ modeName :: Mode -> String
 modeName Independent = "independent"
 modeName AIAssisted = "ai-assisted"
 
+-- Whether a commit's trailers were inspected for configured AI identities.
+-- Unchecked covers legacy records and scans without configured addresses.
+data AgentCheck = Unchecked | NoMatch | Matched deriving (Eq, Show)
+
 data Range = Range {starts :: Day, ends :: Day, declaredMode :: Mode}
 
 data Source = Source
   { sourceKey :: String,
     clonePaths :: [FilePath],
-    fallbackMode :: Maybe Mode,
+    defaultMode :: Maybe Mode,
     modeRanges :: [Range]
   }
 
@@ -52,6 +58,8 @@ data Config = Config
     authorNames :: [String],
     authorEmails :: [String],
     coAuthors :: Bool,
+    agentEmails :: [String],
+    fallbackMode :: Maybe Mode,
     exclusions :: [String],
     languages :: [(FilePath, String)]
   }
@@ -65,11 +73,17 @@ excluded c = any (`elem` exclusions c) . splitDirectories
 languageOverride :: Config -> FilePath -> Maybe String
 languageOverride c path = lookup path (languages c)
 
-modeOn :: Config -> String -> Day -> Maybe Mode
-modeOn c key day = do
+-- Explicit declarations win over retained trailer evidence, which wins over
+-- the global fallback.
+modeOn :: Config -> String -> AgentCheck -> Day -> Maybe Mode
+modeOn c key agent day = do
   source <- find ((== key) . sourceKey) (sources c)
   let match range = starts range <= day && day <= ends range
-  declaredMode <$> find match (modeRanges source) <|> fallbackMode source
+      detected = if agent == Matched then Just AIAssisted else Nothing
+  declaredMode <$> find match (modeRanges source)
+    <|> defaultMode source
+    <|> detected
+    <|> fallbackMode c
 
 loadConfig :: FilePath -> IO (Either String Config)
 loadConfig file = do
@@ -95,13 +109,17 @@ parseConfig base = withObject "configuration" $ \obj -> do
   names <- setting obj "names" []
   emails <- setting obj "emails" []
   trailers <- setting obj "coAuthors" False
+  agents <- setting obj "aiCoAuthorEmails" []
+  fallback <- obj .:! "fallbackMode" >>= traverse parseMode
   when (null names && null emails) (fail "supply author names or emails")
   unless (all nonblank names) (fail "blank author name")
   unless (all validEmail emails) (fail "invalid author email")
+  unless (all validEmail agents) (fail "invalid AI co-author email")
+  when (any (`elem` emails) agents) (fail "AI co-author email overlaps author emails")
   ignored <- setting obj "exclusions" defaultExclusions
   unless (all component ignored) (fail "invalid exclusion component")
   rules <- setting obj "languages" [] >>= mapM parseLanguage
-  let config = Config ledger repos names emails trailers ignored rules
+  let config = Config ledger repos names emails trailers agents fallback ignored rules
       aliases = sourcePaths config
   when (Map.size (Map.fromList aliases) /= length aliases) (fail "duplicate source id")
   consistent "ambiguous clone path" [(path, key) | (key, paths) <- aliases, path <- paths]

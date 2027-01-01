@@ -40,6 +40,13 @@ bad 'local|path|remote' "${base/clone/https:\/\/example.test\/repo}"
 bad 'name|identit' "${base/Private Person/ }"
 bad 'name|email|identit' '{"ledger":"ledger.db","sources":[{"id":"one","paths":["clone"]}]}'
 bad 'email' '{"ledger":"ledger.db","emails":["broken"],"sources":[{"id":"one","paths":["clone"]}]}'
+agents='{"ledger":"ledger.db","emails":["developer@example.test"],"sources":[{"id":"one","paths":["clone"]}],"aiCoAuthorEmails":'
+bad 'AI co-author email' "$agents"'["claude@example.test","broken"]}'
+bad 'AI co-author email' "$agents"'["claude@*.test"]}'
+bad 'AI co-author email overlap' "$agents"'["claude@example.test","developer@example.test"]}'
+for value in null '"claude@example.test"' '[1]'; do bad 'aiCoAuthorEmails' "$agents$value}"; done
+bad 'mode' "$agents"'[],"fallbackMode":"delegated"}'
+for value in null true; do bad 'fallbackMode' "$agents"'[],"fallbackMode":'"$value}"; done
 test ! -e ledger.db
 printf 'original ledger' >reference
 cp reference ledger.db

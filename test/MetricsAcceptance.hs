@@ -1,6 +1,6 @@
 module MetricsAcceptance (main) where
 
-import Auditor.Config (Mode (..))
+import Auditor.Config (AgentCheck (..), Mode (..))
 import Auditor.Language (Method (..), Observation (..))
 import Auditor.Ledger
 import Auditor.Metrics (LanguageMetrics (LanguageMetrics), Metrics (..), fullLedgerMetrics)
@@ -36,7 +36,7 @@ main = do
       a = d 2021 12 31
       b = d 2022 1 1
       c = d 2022 2 9
-      put l s t day rows = recordCommit l (Activity s t day "fixture" [Observation (Just lang) x y Extension | (lang, x, y) <- rows])
+      put l s t day rows = recordCommit l (Activity s t day Unchecked Nothing "fixture" [Observation (Just lang) x y Extension | (lang, x, y) <- rows])
       allHs = Metrics 3 (Just (a, c)) (Just (3 % 2)) [(2021, 1), (2022, 2)] 12 10
       independent = Metrics 2 (Just (a, b)) (Just 1) [(2021, 1), (2022, 1)] 7 5
       ai = one a 2021 3 2
@@ -80,6 +80,6 @@ main = do
     readReport l >>= check "archived activity and coverage" (original, ["beta"])
     setScanStatus l "beta" Complete
     readReport l >>= check "coverage repaired" (original, [])
-    reconcileDeclarations l "beta" (\day -> if day == a then Just Independent else Nothing)
+    reconcileDeclarations l "beta" (\_ day -> if day == a then Just Independent else Nothing)
     let combined = Metrics 2 (Just (a, b)) (Just 1) [(2021, 1), (2022, 1)] 10 7
     readReport l >>= check "relabel retained source without Git" (expected (LanguageMetrics allHs combined empty unknown), [])

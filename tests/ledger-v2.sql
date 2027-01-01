@@ -1,0 +1,3 @@
+CREATE TABLE classification_runs (source TEXT NOT NULL, token TEXT NOT NULL, rule TEXT NOT NULL, PRIMARY KEY(source,token), FOREIGN KEY(source,token) REFERENCES commits(source,token)) WITHOUT ROWID;
+CREATE TABLE classifications (source TEXT NOT NULL, token TEXT NOT NULL, language TEXT NOT NULL, method TEXT NOT NULL CHECK(method IN ('filename','extension','shebang','modeline','syntax','override','unclassified')), additions INTEGER NOT NULL CHECK(additions >= 0), deletions INTEGER NOT NULL CHECK(deletions >= 0), CHECK((language='')=(method='unclassified')), PRIMARY KEY(source,token,language,method), FOREIGN KEY(source,token) REFERENCES classification_runs(source,token)) WITHOUT ROWID;
+PRAGMA user_version = 2;

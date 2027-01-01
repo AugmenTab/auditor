@@ -12,6 +12,9 @@
 - [ ] Set `umask 077`. Prepare private config and ledger directories, group
   clone aliases under stable IDs and review exact identities, exclusions and
   mode ranges. Record intended branches and any missing local history.
+- [ ] Confirm the exact AI co-author addresses with the
+  [local preflight](../README.md#check-the-addresses-before-the-first-scan)
+  before the first scan. Completed commits are never checked again.
 - [ ] Independently sample a known matching root or ordinary commit with one
   eligible text file. In its local clone set `commit` to the full Git ID and run
   `git show --root -M --numstat --format='%H %at' "$commit"`. Record the two
@@ -33,14 +36,17 @@
 1. Finish scanning and record any incomplete coverage. Keep configuration, source IDs, aliases and authorship rules privately backed up separately. In a new private directory with `umask 077`, run `auditor export --config /absolute/path/auditor.json`. Use an absolute ledger path. Require exit zero and both `snapshot.sqlite` and `summary.json`. Discard a failed pair and retry in another empty directory. The summary can reveal activity patterns and cannot restore the ledger.
 2. Keep the original backup untouched. Copy both products to encrypted storage you control on another device. Read back and compare each with `cmp` or verify SHA-256 checksums recorded at export. Keep this verified copy off-device. The automated test simulates transfer locally and checks byte equality. Physical custody and off-device verification remain user steps.
 3. With repositories disconnected, make an empty private directory. Copy **only** the verified snapshot there as `recovered.db`. Never overwrite a live ledger or bring along `-wal`, `-shm` or journal files. Compare bytes before opening. Run `sqlite3 -readonly recovered.db 'PRAGMA integrity_check; PRAGMA foreign_key_check;'` and require exactly `ok`. Stop on any error or extra rows and try another verified backup.
-4. Before scanning, check known dates, completion IDs, counts and assignments against independent records. For example, run the following in SQLite and compare with a privately recorded sample.
+4. Before scanning, check known dates, completion IDs, counts, assignments and AI co-author results against independent records. For example, run the following in SQLite and compare with a privately recorded sample.
 
 ```sql
-SELECT c.source, c.token, c.day, l.language, l.additions, l.deletions, d.mode
+SELECT c.source, c.token, c.day, l.language, l.additions, l.deletions, d.mode, k.matched
 FROM commits c LEFT JOIN language_counts l USING(source, token)
 LEFT JOIN declarations d USING(source, token)
+LEFT JOIN co_author_checks k USING(source, token)
 ORDER BY c.day, c.source, c.token, l.language;
 ```
+
+   This query needs schema 3. For an older snapshot, omit `k.matched` and its join.
 
 5. Set `ledger` in a private config copy to the absolute recovered path. Export again in a separate empty directory while offline. Check coverage, yearly counts, churn, active days, first and last dates and inclusive-year averages against expectations for overall and each mode. Resolve discrepancies before reuse.
 6. Reconnect authorized local histories under the same source IDs, adjusting path aliases if needed. Run `auditor scan --config /absolute/path/recovery.json`, verify coverage and unchanged records, then check the next known change appears once across two scans. Keep earlier verified backups until a new backup has passed recovery checks.
@@ -70,6 +76,22 @@ Scenario | Fixture | Assertions | Evidence
 13 | Alpha and Beta regenerated from `tests/archive/history.sh` | Separate incomplete export, exact rows after resume and unchanged repeat, snapshot-only restore without repositories, five days in 2021 and 25 in 2026, four zero years, average five, single and empty modes, private markers absent, one new delta after restore and repeat | `tests/verify.sh archive` and `tests/verify.sh metrics`
 14 | Removed eligible Objective-C blob | Nonzero incomplete scan with no partial rows, local repair and two scans match reference without rediff | `tests/verify.sh production`
 
+## AI co-author checks
+
+Run `bash tests/verify.sh assistance config export` for the following cases.
+All commits, addresses and ledgers are synthetic.
+
+Case | Assertions
+--- | ---
+Trailer matrix | 21 commits by personal, other and agent authors, with personal co-authorship on and off and with email and name aliases. Exact evidence and mode per commit, across duplicate refs and a clone alias
+Precedence | Range, source default, evidence, fallback and unassigned, edited while the clones are absent
+Shared day | One commit per mode on one UTC day in one language. One overall day, one day in each mode, unchanged churn in both report versions
+Repair | Missing blob, missing commit, undecodable message and rejected write leave no partial rows. One result after repair
+Interruption | Killed at the second diff. The stored commit already has its evidence and mode
+Recovery | Snapshot alone keeps the evidence. Overrides can be applied and removed without clones
+Compatibility | Schema 1 and 2 ledgers, populated and empty, export unchanged and migrate with no invented evidence. Contradictory markers are rejected and earlier exports survive
+Privacy | No configured address, agent name, message text or path in diagnostics, snapshots or JSON
+
 ## Remediation checks
 
 Run `bash tests/verify.sh remediation export` to exercise the following cases.
@@ -86,5 +108,6 @@ Run `bash tests/verify.sh remediation export` to exercise the following cases.
 - Black creation, edits, deletion, renames in both directions, exclusions, UTC
   boundaries, exact metrics and decoded v1 and v2 reports.
 - Rejected inputs and busy ledgers preserve previously successful products.
-  This includes a v1 marker with either or both v2 classification tables.
+  This includes a v1 marker with any later table, a v2 marker with the v3
+  table and a v3 marker missing any table.
   Genuine v1 and initialized zero-activity ledgers export successfully.

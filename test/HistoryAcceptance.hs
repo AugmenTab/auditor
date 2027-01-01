@@ -1,6 +1,6 @@
 module HistoryAcceptance (main) where
 
-import Auditor.Config (loadConfig)
+import Auditor.Config (AgentCheck (..), loadConfig)
 import Auditor.History (enumerateHistory)
 import Auditor.Ledger (Activity (..), Operation (..), completedTokens, recordCommit, withLedger)
 import Control.Monad (unless, void)
@@ -21,7 +21,7 @@ main = do
       ordinary = [(root, early), (local, late), (remote, old)]
       rows pairs = [(s, h, d) | s <- ["one", "two"], (h, d) <- pairs]
       shallow = [("thin", local, late)]
-      seeded = Activity "one" root early "test" []
+      seeded = Activity "one" root early Unchecked Nothing "test" []
   withLedger (zone ++ ".sqlite") Scan $ \ledger -> do
     let run mode expected = do
           config <- loadConfig (mode ++ ".json") >>= either fail pure

@@ -131,7 +131,7 @@ smoke = do
   language "modeline narrows interpreter" "tool" (node <> "// vim: ft=typescript\n") (Just "TypeScript") Modeline
   language "commented modeline" "tool" "/* -*- mode: python -*- */" (Just "Python") Modeline
   language "commented Rust" "sample.rs" (comment "fn foo() {}\n") Nothing Unclassified
-  let mode = modeOn sample "demo"
+  let mode = modeOn sample "demo" Unchecked
   check
     "inclusive range"
     ( mode (fromGregorian 2024 2 28) == Just AIAssisted
@@ -169,7 +169,7 @@ smoke = do
     check
       "optional settings"
       ( not (excluded c "vendor/x" || coAuthors c)
-          && isNothing (modeOn c "a" (fromGregorian 2024 1 1))
+          && isNothing (modeOn c "a" NoMatch (fromGregorian 2024 1 1))
       )
     fixture ",{\"id\":\"b\",\"paths\":[\"other/../clone\"]}"
     result <- loadConfig file
@@ -187,6 +187,8 @@ checkLedger tmp = bracket (openTempFile tmp "ledger.sqlite") (removeFile . fst) 
           "demo"
           "abc"
           (fromGregorian 2024 3 1)
+          Unchecked
+          Nothing
           ruleVersion
           [Observation (Just "Haskell") 2 1 m]
   Ledger.withLedger file Ledger.Scan $ \db -> do

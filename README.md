@@ -26,7 +26,7 @@ working directory. Keep the live ledger separate from these destinations.
   classification versions and coverage, omitting source and commit identifiers.
   Review activity patterns before sharing. It cannot restore the ledger.
 
-Export opens an existing Auditor schema 1 or 2 ledger with SQLite URI
+Export opens an existing Auditor schema 1, 2 or 3 ledger with SQLite URI
 `mode=rw`. It checks the table definitions, integrity and foreign keys before
 staging either output. Only `scan` initializes or migrates a ledger. A missing,
 empty file, unrelated database, corrupt input or unsupported version cannot
@@ -177,6 +177,13 @@ their defaults. Strings must be nonblank.
   addresses such as `casey@example.test`. `coAuthors` defaults to `false`.
   Set it to `true` to request matching the same aliases in standard parsed
   co-author trailers.
+- `aiCoAuthorEmails` defaults to `[]`. List every address that identifies an
+  AI agent in `Co-authored-by` trailers. See
+  [AI co-author detection](#ai-co-author-detection). An address cannot also
+  appear in `emails`.
+- `fallbackMode` is an optional `independent` or `ai-assisted` mode for
+  activity that no source declaration or detected trailer decides. Omit it
+  to leave that activity unassigned.
 - `exclusions` replaces the entire default array. Each entry matches a whole
   file or directory component anywhere in a path. For example, `["scratch"]`
   excludes `src/scratch/x` and allows `vendor/x`. Use `[]` to disable all
@@ -191,15 +198,102 @@ their defaults. Strings must be nonblank.
   `ai-assisted` and a `ranges` array. Each range gives `from` and `to` UTC
   calendar dates (`YYYY-MM-DD`, both inclusive) and a `mode` using the same
   choices. A matching range wins over the default. Overlapping ranges within
-  a source must agree. Activity with no matching range and no default
-  stays unassigned. `independent` means work without generative AI assistance.
+  a source must agree. `independent` means work without generative AI assistance.
   `ai-assisted` includes work produced by an AI agent and reviewed by you.
   These labels record the user's assessment and provide no forensic evidence.
+
+Each commit takes its mode from the first rule that applies.
+
+1. A matching source date range.
+2. The source `default`.
+3. A recorded AI co-author match, as `ai-assisted`.
+4. The global `fallbackMode`.
+5. Otherwise it stays unassigned.
 
 To correct authorship for retained activity, edit the source declarations in
 the configuration and run `scan` again. Auditor applies the changes using
 stored UTC dates even when the source is unavailable. The scan still reports
 incomplete coverage until the source is accessible again.
+
+## AI co-author detection
+
+With `aiCoAuthorEmails` set, each newly recorded commit also stores whether a
+listed address appears in a valid `Co-authored-by` trailer. For example, this
+marks one collection as AI-assisted throughout and lets trailers decide the
+rest. All addresses are placeholders.
+
+```json
+{
+  "ledger": "data/ledger.sqlite",
+  "emails": ["developer@example.test"],
+  "coAuthors": true,
+  "aiCoAuthorEmails": ["claude@example.test", "codex@example.test"],
+  "fallbackMode": "independent",
+  "sources": [
+    {"id": "assisted-course", "paths": ["repos/course"], "default": "ai-assisted"},
+    {"id": "personal", "paths": ["repos/personal"]}
+  ]
+}
+```
+
+- Detection never decides which commits are yours. An agent address cannot
+  qualify a commit, even under your display name. It works with `coAuthors`
+  on or off. A commit authored directly by an agent is not detected.
+- Addresses match exactly, including case. There are no wildcards, and a `*`
+  before the `@` is taken literally. Display names, domains, message
+  text, committers, branches and dates are ignored. Every line in the final
+  paragraph of the message must be a trailer, after a subject paragraph. This
+  is stricter than Git. A note such as `(cherry picked from commit ...)` or
+  `Generated with ...` in the same paragraph hides the trailer.
+- The result is stored apart from the mode, even when a declaration decides
+  the mode. Changing or removing the declaration later reveals it without
+  the repository. A source default of `independent` overrides a match.
+- The ledger holds only matched, checked without a match, or never checked.
+  It holds no addresses, agent names, trailers or messages.
+- A qualifying commit whose message is not valid UTF-8 cannot be checked. The
+  scan reports incomplete history and retries it each time. Correcting the
+  message in a private local copy gives the commit a new ID.
+- **Results are final per commit.** Changing the list affects only commits
+  recorded afterwards. Removing it keeps earlier matches. Commits recorded
+  without a list, or by an older version, stay unchecked. They can take
+  `fallbackMode`, which is policy and not evidence of inspection.
+
+### Check the addresses before the first scan
+
+Auditor has no built-in addresses. List the ones your clones actually contain.
+Run this in Bash for each clone and keep the output private, because it can
+name other people. It reads local history only and never fetches missing objects.
+
+```bash
+(
+  set -o pipefail
+  GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 \
+    git -C /path/to/clone log --branches --remotes --no-merges \
+    --format='%(trailers:key=Co-authored-by,valueonly)' |
+    sort | uniq -c | sort -rn || { echo 'FAILED: discard this listing' >&2; exit 1; }
+)
+```
+
+**If it fails, discard everything it printed**, even if some addresses appear.
+A partial listing can miss an agent, and recorded commits are never rechecked.
+Restore the missing history and run it again before continuing.
+
+1. Copy each confirmed agent address exactly into `aiCoAuthorEmails`. Include
+   every variant, and never your own address.
+2. Point `ledger` at a new disposable file, run `auditor scan` and count the
+   results with the query below. `1` is a match, `0` is checked without a
+   match and blank is unchecked. Expect no blanks in a new ledger.
+3. Compare the matches with the listing, but do not expect equal totals. The
+   listing counts trailers by any author in one clone. The query counts your
+   qualifying commits once per source. Repeated trailers, alias clones and two
+   agents on one commit all make the listing higher. Investigate any other
+   difference for the strict trailer rule above.
+4. Delete the disposable ledger, restore the real path and scan.
+
+```sql
+SELECT source, matched, count(*) FROM commits
+LEFT JOIN co_author_checks USING(source, token) GROUP BY source, matched;
+```
 
 ## Local history coverage
 
@@ -241,7 +335,7 @@ shared commits twice. Rebases and squashes may also create new IDs. There is
 no patch equivalence check. Matching a co-author credits the whole observed
 commit as shared activity without fractional splits or claims of exclusivity.
 Only include reviewed agent work when assigning assistance. Dates alone cannot
-establish assistance. There are no per-commit or mixed-line mode overrides.
+establish assistance. A missing AI trailer does not prove independent work. There are no per-commit or mixed-line mode overrides.
 
 ## How language counts work
 
@@ -279,17 +373,19 @@ Linguist analysis.
 
 ## Ledger versions and reports
 
-Before upgrading, export the schema 1 ledger to a fresh directory, verify the
-copy and keep it separately. The first scan creates schema 2 in an exclusive
-transaction without replacing any existing records. `classification_runs`
+Before upgrading, export the older ledger to a fresh directory, verify the
+copy and keep it separately. The first scan migrates schema 1 or 2 to schema 3
+in an exclusive transaction without replacing any existing records. Schema 3
+adds `co_author_checks`, with one row per commit inspected for AI trailers.
+Migrated commits get no row. `classification_runs`
 records the rule version for each newly completed commit. `classifications`
 groups its additions and deletions by method and language. An empty language
 with method `unclassified` represents unresolved volume. Neither table stores
 file names or contents. Join both on `(source, token)` to inspect a private
 sample. A missing run means the earlier scanner retained no evidence. Its
 unresolved volume is unknown. Old counts remain available and unchanged.
-Exporting a schema 1 ledger alone preserves schema 1. Older binaries cannot
-read schema 2. Restore the verified original separately if needed.
+Exporting an older ledger alone preserves its schema. Older binaries cannot
+read schema 3. Restore the verified original separately if needed.
 
 In the [JSON report](docs/summary-v1.md), a nonzero addition or deletion makes
 that UTC author date active for the language. Overall days count the union
