@@ -261,21 +261,33 @@ rest. All addresses are placeholders.
 ### Check the addresses before the first scan
 
 Auditor has no built-in addresses. List the ones your clones actually contain.
-Run this locally for each clone and keep the output private, because it can
-name other people. It reads local history only.
+Run this in Bash for each clone and keep the output private, because it can
+name other people. It reads local history only and never fetches missing objects.
 
-```sh
-git -C /path/to/clone log --branches --remotes --no-merges \
-  --format='%(trailers:key=Co-authored-by,valueonly)' | sort | uniq -c | sort -rn
+```bash
+(
+  set -o pipefail
+  GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 \
+    git -C /path/to/clone log --branches --remotes --no-merges \
+    --format='%(trailers:key=Co-authored-by,valueonly)' |
+    sort | uniq -c | sort -rn || { echo 'FAILED: discard this listing' >&2; exit 1; }
+)
 ```
+
+**If it fails, discard everything it printed**, even if some addresses appear.
+A partial listing can miss an agent, and recorded commits are never rechecked.
+Restore the missing history and run it again before continuing.
 
 1. Copy each confirmed agent address exactly into `aiCoAuthorEmails`. Include
    every variant, and never your own address.
 2. Point `ledger` at a new disposable file, run `auditor scan` and count the
    results with the query below. `1` is a match, `0` is checked without a
    match and blank is unchecked. Expect no blanks in a new ledger.
-3. Compare the matches with the listing. Lower counts are normal for commits
-   by other authors. Investigate the rest for the strict trailer rule above.
+3. Compare the matches with the listing, but do not expect equal totals. The
+   listing counts trailers by any author in one clone. The query counts your
+   qualifying commits once per source. Repeated trailers, alias clones and two
+   agents on one commit all make the listing higher. Investigate any other
+   difference for the strict trailer rule above.
 4. Delete the disposable ledger, restore the real path and scan.
 
 ```sql

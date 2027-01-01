@@ -146,9 +146,30 @@ for enabled, column in [(False, 2), (True, 3)]:
         assert sum(r[3] for r in query(ledger, 'select * from language_counts')) == len(expected)
 
 # The documented address listing must run as written and find both agents.
-listing, = [b for b in re.findall(r'```sh\n(.*?)```', Path('/work/README.md').read_text(), re.S) if 'trailers:key' in b]
-listed = run('bash', '-euc', listing.replace('/path/to/clone', '/fixture/matrix'))
+listing, = [b for b in re.findall(r'```bash\n(.*?)```', Path('/work/README.md').read_text(), re.S) if 'trailers:key' in b]
+
+
+def list_addresses(repo, **options):
+    return run('bash', '-c', listing.replace('/path/to/clone', f'/fixture/{repo}'), **options)
+
+
+listed = list_addresses('matrix')
 assert {f'Claude <{claude}>', f'Codex <{codex}>'} <= {line.split(None, 1)[1] for line in listed.splitlines() if ' ' in line.strip()}
+# A missing parent must fail the listing, even when a remote could supply it.
+shutil.copytree(root/'matrix', root/'partial')
+(root/'partial/.git/objects'/tokens[0][:2]/tokens[0][2:]).unlink()
+list_addresses('partial', failure='FAILED: discard this listing')
+git('matrix', 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+for key, value in [('core.repositoryformatversion', '1'), ('extensions.partialClone', 'origin'),
+                   ('remote.origin.url', '/fixture/matrix'), ('remote.origin.promisor', 'true')]:
+    git('partial', 'config', key, value)
+list_addresses('partial', failure='FAILED: discard this listing')
+assert not (root/'partial/.git/objects'/tokens[0][:2]/tokens[0][2:]).exists()
+assert not list((root/'partial/.git/objects/pack').iterdir())
+# Without the guards the same clone fetches, so the check above is meaningful.
+unguarded = listing.replace("GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1", '')
+assert unguarded != listing
+run('bash', '-c', unguarded.replace('/path/to/clone', '/fixture/partial'))
 
 # Two commits share a UTC day and language, with one mode each.
 init('personal')
