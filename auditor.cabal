@@ -1,0 +1,26 @@
+cabal-version: 3.0
+name: auditor
+version: 0.1.0.0
+build-type: Simple
+extra-source-files: src/Auditor/Linguist/NOTICE
+
+common defaults
+  default-language: Haskell2010
+  build-depends: base ^>=4.18, optparse-applicative
+  ghc-options: -Wall
+  hs-source-dirs: src
+  other-modules: Auditor, Auditor.Config, Auditor.Changes, Auditor.Language, Auditor.Linguist.Catalog, Auditor.Git, Auditor.History, Auditor.Scan, Auditor.Ledger, Auditor.Ledger.Schema, Auditor.Metrics, Auditor.Summary
+  build-depends: beam-core, beam-sqlite, sqlite-simple, json-fleece-core,
+                 json-fleece-aeson, bytestring, aeson, directory, filepath, time, containers, text, process, unix
+
+executable auditor
+  import: defaults
+  hs-source-dirs: app
+  main-is: Main.hs
+
+test-suite smoke
+  import: defaults
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  other-modules: ChangesAcceptance, ConfigAcceptance, ExportOwner, HistoryAcceptance, LanguageAcceptance, LedgerAcceptance, MetricsAcceptance, ScanAcceptance, SummaryAcceptance

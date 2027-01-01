@@ -1,0 +1,42 @@
+module ConfigAcceptance (main) where
+
+import Auditor.Config
+import Control.Monad (forM_, unless)
+import Data.Maybe (isNothing)
+import Data.Time.Calendar (fromGregorian)
+import System.Directory (createDirectoryIfMissing, withCurrentDirectory)
+
+check :: String -> Bool -> IO ()
+check label ok = unless ok (fail label)
+
+load :: FilePath -> IO Config
+load p = loadConfig p >>= either fail pure
+
+main :: IO ()
+main = do
+  let sample = "/work/examples/auditor.json"
+  forM_ ["/work", "/tmp"] $ \cwd -> withCurrentDirectory cwd $ do
+    c <- load sample
+    check "sample ledger relative to config" (ledgerPath c == "/work/examples/data/ledger.sqlite")
+    check "sample aliases relative to config" (lookup "demo" (sourcePaths c) == Just ["/work/examples/repos/main", "/work/examples/repos/copy"])
+  createDirectoryIfMissing True "/tmp/settings"
+  let readFixture fields = do
+        writeFile "/tmp/settings/input.json" ("{\"ledger\":\"/tmp/absolute.db\"," ++ fields ++ "}")
+        load "/tmp/settings/input.json"
+      src = "\"sources\":[{\"id\":\"s\",\"paths\":[\"moved clone\",\"/other\"],\"default\":\"independent\",\"ranges\":[{\"from\":\"2024-02-28\",\"to\":\"2024-03-02\",\"mode\":\"ai-assisted\"},{\"from\":\"2024-02-29\",\"to\":\"2024-03-01\",\"mode\":\"ai-assisted\"}]},{\"id\":\"t\",\"paths\":[\"missing\"]}]"
+  c <- readFixture (src ++ ",\"names\":[\"Ada Example\"],\"emails\":[\"Ada@example.test\",\"a@example.test\"],\"coAuthors\":true,\"languages\":[{\"path\":\"src/odd.m\",\"language\":\"Mercury\"}]")
+  check "absolute ledger" (ledgerPath c == "/tmp/absolute.db")
+  check "stable source mapping" (sourcePaths c == [("s", ["/tmp/settings/moved clone", "/other"]), ("t", ["/tmp/settings/missing"])])
+  check "exact identities" (authorNames c == ["Ada Example"] && authorEmails c == ["Ada@example.test", "a@example.test"] && coAuthors c)
+  check "default exclusions" (all (excluded c) ["src/vendor/F.hs", "dist/a", "generated/a", "package-lock.json"] && not (excluded c "src/vendorized/F.hs"))
+  check "exact language override" (languageOverride c "src/odd.m" == Just "Mercury" && isNothing (languageOverride c "other/odd.m"))
+  let mode = modeOn c "s"
+  check "inclusive range" (all ((== Just AIAssisted) . mode) [fromGregorian 2024 2 28, fromGregorian 2024 2 29, fromGregorian 2024 3 2])
+  check "source default" (mode (fromGregorian 2024 3 3) == Just Independent)
+  check "no inferred mode" (isNothing (modeOn c "t" (fromGregorian 2024 2 29)))
+  d <- readFixture (src ++ ",\"names\":[\"Only Name\"],\"exclusions\":[\"scratch\"]")
+  check "name only and default coauthor" (not (coAuthors d) && null (authorEmails d))
+  check "replace exclusions" (excluded d "src/scratch/x" && not (excluded d "vendor/x"))
+  e <- readFixture "\"sources\":[{\"id\":\"s\",\"paths\":[\"new\"]}],\"emails\":[\"e@example.test\"],\"coAuthors\":false,\"exclusions\":[]"
+  check "relocation" (sourcePaths e == [("s", ["/tmp/settings/new"])])
+  check "email only and disable defaults" (null (authorNames e) && not (coAuthors e) && not (excluded e "vendor/x"))

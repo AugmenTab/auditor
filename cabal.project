@@ -1,0 +1,29 @@
+packages: .
+index-state: 2026-12-28T22:47:25Z
+tests: True
+executable-dynamic: True
+jobs: 2
+constraints: direct-sqlite ==2.3.27
+package direct-sqlite
+  flags: +systemlib
+
+-- Normalize manifest timestamps to the index state. Otherwise Cabal 3.14
+-- sees fresh checkouts as edits and prints Git output during list-bin.
+source-repository-package
+  type: git
+  location: https://github.com/flipstone/json-fleece.git
+  tag: c6b368b5aa99d4fbbdd8b5b750633d8b2695210d
+  subdir: json-fleece-core json-fleece-aeson
+  post-checkout-command: touch -d 2026-12-28T22:47:25Z json-fleece-core/json-fleece-core.cabal json-fleece-aeson/json-fleece-aeson.cabal
+
+source-repository-package
+  type: git
+  location: https://github.com/flipstone/shrubbery.git
+  tag: ad4f362342e26cbbf2875b32b288ccd63b76633d
+  post-checkout-command: touch -d 2026-12-28T22:47:25Z shrubbery.cabal
+
+source-repository-package
+  type: git
+  location: https://github.com/flipstone/bounded-text.git
+  tag: 3ef94eeda5402857423284d0c4e021a8c8032498
+  post-checkout-command: touch -d 2026-12-28T22:47:25Z bounded-text.cabal

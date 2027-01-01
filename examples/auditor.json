@@ -1,0 +1,17 @@
+{
+  "ledger": "data/ledger.sqlite",
+  "names": ["Casey Example"],
+  "emails": ["casey@example.test"],
+  "coAuthors": true,
+  "sources": [
+    {
+      "id": "demo",
+      "paths": ["repos/main", "repos/copy"],
+      "default": "independent",
+      "ranges": [
+        {"from": "2024-02-28", "to": "2024-03-01", "mode": "ai-assisted"}
+      ]
+    }
+  ],
+  "languages": [{"path": "src/example.m", "language": "Mercury"}]
+}

@@ -1,0 +1,90 @@
+# Archival acceptance and recovery
+
+## User preservation checklist
+
+- [ ] First complete the [synthetic walkthrough](../README.md) and recovery
+  below. The release rehearsal simulates transfer within one machine. Only
+  the user can perform private preservation and confirm physical storage.
+- [ ] Select only authorized local sources. Check confidentiality, licensing
+  and permission to retain identifiers, counts, dates and assignments and to
+  back them up. Omit disallowed histories. Keep private files and output off
+  CI, agent systems and public repositories.
+- [ ] Set `umask 077`. Prepare private config and ledger directories, group
+  clone aliases under stable IDs and review exact identities, exclusions and
+  mode ranges. Record intended branches and any missing local history.
+- [ ] Independently sample a known matching root or ordinary commit with one
+  eligible text file. In its local clone set `commit` to the full Git ID and run
+  `git show --root -M --numstat --format='%H %at' "$commit"`. Record the two
+  numeric columns (added, deleted), language and expected mode. Convert the
+  author epoch with `date -u -d @SECONDS +%F` using the printed seconds.
+- [ ] Run `auditor scan --config /absolute/path/auditor.json` twice without
+  changing refs. Check exit status and coverage each time. Compare the query
+  below on the live ledger after each pass with the independent sample.
+  Require identical totals and one completion per source and commit. For the
+  example, `git -C repos/main log --root --numstat --format= -- sample.py`
+  gives two additions and one deletion across two commits. Resolve mismatches
+  and gaps before claiming complete preservation.
+- [ ] Complete steps 1–6 below. Record the date, verified off-device location
+  under your control, read-back result and successful recovery privately.
+  Use existing authorized storage. No upload or purchase is required.
+
+## Fresh-directory recovery
+
+1. Finish scanning and record any incomplete coverage. Keep configuration, source IDs, aliases and authorship rules privately backed up separately. In a new private directory with `umask 077`, run `auditor export --config /absolute/path/auditor.json`. Use an absolute ledger path. Require exit zero and both `snapshot.sqlite` and `summary.json`. Discard a failed pair and retry in another empty directory. The summary can reveal activity patterns and cannot restore the ledger.
+2. Keep the original backup untouched. Copy both products to encrypted storage you control on another device. Read back and compare each with `cmp` or verify SHA-256 checksums recorded at export. Keep this verified copy off-device. The automated test simulates transfer locally and checks byte equality. Physical custody and off-device verification remain user steps.
+3. With repositories disconnected, make an empty private directory. Copy **only** the verified snapshot there as `recovered.db`. Never overwrite a live ledger or bring along `-wal`, `-shm` or journal files. Compare bytes before opening. Run `sqlite3 -readonly recovered.db 'PRAGMA integrity_check; PRAGMA foreign_key_check;'` and require exactly `ok`. Stop on any error or extra rows and try another verified backup.
+4. Before scanning, check known dates, completion IDs, counts and assignments against independent records. For example, run the following in SQLite and compare with a privately recorded sample.
+
+```sql
+SELECT c.source, c.token, c.day, l.language, l.additions, l.deletions, d.mode
+FROM commits c LEFT JOIN language_counts l USING(source, token)
+LEFT JOIN declarations d USING(source, token)
+ORDER BY c.day, c.source, c.token, l.language;
+```
+
+5. Set `ledger` in a private config copy to the absolute recovered path. Export again in a separate empty directory while offline. Check coverage, yearly counts, churn, active days, first and last dates and inclusive-year averages against expectations for overall and each mode. Resolve discrepancies before reuse.
+6. Reconnect authorized local histories under the same source IDs, adjusting path aliases if needed. Run `auditor scan --config /absolute/path/recovery.json`, verify coverage and unchanged records, then check the next known change appears once across two scans. Keep earlier verified backups until a new backup has passed recovery checks.
+
+## PRD section 8 evidence
+
+Run `bash tests/verify.sh` from the project root with Docker.
+Only image preparation needs network access. The runner builds and tests all
+components from a read-only checkout with container networking disabled.
+The commands below also work independently. The release group repeats the
+archive fixture on the installed binary. See [Release-Review.md](Release-Review.md).
+
+Scenario | Fixture | Assertions | Evidence
+--- | --- | --- | ---
+1 | Production root and ordinary changes with two email aliases | Exact dated churn and four active days exclude unrelated message mentions, binary and ignored paths | `tests/verify.sh production`
+2 | Duplicate branch and newly visible 2001 remote-tracking commit | Unchanged diff log empty, only older change added, fresh ledger agrees | `tests/verify.sh production`
+3 | Kill at second diff and injected SQL abort | Durable progress, incomplete status, failed token and counts absent, retry equals uninterrupted ledger | `tests/verify.sh production`
+4 | Missing Alpha with progressing Beta, moved clone and rewritten refs | Nonzero scan preserves history, healthy source advances, aliases deduplicate and replacements append | `tests/verify.sh archive` and `tests/verify.sh production`
+5 | Offset timestamps, deletion and overlapping modes | Inclusive range correction without Alpha preserves churn and counts shared day once overall | `tests/verify.sh archive` and `tests/verify.sh authorship`
+6 | WAL-only commit and Unicode control characters | Consistent snapshot, independent JSON schema and privacy checks, nulls, Fleece review, help and invalid option rejection | `tests/verify.sh export`
+7 | Paused CLI scan and repository-free recovery | Both contenders rejected, owner completes, snapshot alone restores exact keys, counts and labels | `tests/verify.sh archive`
+8 | Odd path, dirty checkout, hooks, merge and shallow clone | Worktree and Git hashes unchanged, hooks silent, merge-only diff skipped, shallow scan incomplete | `tests/verify.sh production`
+9 | pinned Linux build | Build, tests, help, installed CLI, linkage and invalid arguments | `tests/verify.sh release`
+10 | synthetic preservation | Git totals match after repeat and simulated transfer, verified standalone restore and offline export. Real storage remains a user step | `tests/verify.sh release`
+11 | Historical `.m` files, renamed deletion and extensionless scripts | Mercury deletion, Objective-C and Python counts exact, uncertain lines unresolved without retry | `tests/verify.sh production`
+12 | Deferred indefinitely | Outside language-only scope | No execution
+13 | Alpha and Beta regenerated from `tests/archive/history.sh` | Separate incomplete export, exact rows after resume and unchanged repeat, snapshot-only restore without repositories, five days in 2021 and 25 in 2026, four zero years, average five, single and empty modes, private markers absent, one new delta after restore and repeat | `tests/verify.sh archive` and `tests/verify.sh metrics`
+14 | Removed eligible Objective-C blob | Nonzero incomplete scan with no partial rows, local repair and two scans match reference without rediff | `tests/verify.sh production`
+
+## Remediation checks
+
+Run `bash tests/verify.sh remediation export` to exercise the following cases.
+
+- Gitlinks added, updated and removed, mixed Python edits, and transitions to
+  and from a regular Black file. No submodule commit objects are present.
+- Aliases in both orders, split object stores, total failure with no partial
+  records and successful retry. An alias with only an unrelated author’s
+  new commit supplies a missing Rust blob in both orders. SQLite and v2
+  JSON distinguish syntax evidence from unresolved .rs activity.
+- A schema 1 fixture from the reviewed release, export before migration, scan
+  migration preserving dormant records, mixed rule versions, immutable prior
+  overrides, unresolved additions and deletions, backup and offline re-export.
+- Black creation, edits, deletion, renames in both directions, exclusions, UTC
+  boundaries, exact metrics and decoded v1 and v2 reports.
+- Rejected inputs and busy ledgers preserve previously successful products.
+  This includes a v1 marker with either or both v2 classification tables.
+  Genuine v1 and initialized zero-activity ledgers export successfully.
