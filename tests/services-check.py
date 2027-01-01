@@ -10,7 +10,7 @@ from pathlib import Path
 
 import evidence
 from evidence import (absent, assisted, binary, commit, configure, dump, evidence_tables, git, independent, init,
-                      list_addresses, me, modes, other, query, root, run, scan, scan_twice, summary)
+                      list_addresses, listing, me, modes, other, query, root, run, scan, scan_twice, summary)
 
 # Service labels are public. Addresses, private names and unrecognized text are not.
 evidence.private[:] = ['developer', 'example.test', 'exa=mple', 'co-authored', 'assisted-by', 'marker',
@@ -64,6 +64,9 @@ credited = [
     (['Assisted-by: Claude Code'], plain_claude),
     (['ASSISTED-BY:   Copilot  '], (1, {('Copilot', '', '')})),
     (['Assisted-by: one@example.test'], plain_claude),
+    (['Assisted-by: <one@example.test>'], plain_claude),
+    (['assisted-by:<two@example.test>  '], plain_claude),
+    (['Assisted-by: <legacy@example.test>'], unknown),
     # An address decides alone, whatever name accompanies it.
     ([co('Claude Opus 5.6', three)], (1, {('Codex', '', '')})),
     ([co(me[0], one)], plain_claude),
@@ -84,6 +87,10 @@ credited = [
     *[([line], none) for line in [
         'Assisted-by: Claude Opus 5.6', 'Assisted-by: claude code', 'Assisted-by: Claude Code <absent@example.test>',
         'Assisted-by: Copilot <One@example.test>', 'Assisted-by: One@example.test', 'Assisted-by:', 'Assisted-by: Claude',
+        'Assisted-by: <absent@example.test>', 'Assisted-by: <one@example.test', 'Assisted-by: one@example.test>',
+        'Assisted-by: <<one@example.test>>', 'Assisted-by: <one@example.test> <two@example.test>', 'Assisted-by: <>',
+        'Assisted-by: <one@example.test> Claude', 'Assisted-by: < one@example.test >', 'Assisted-by: Claude<one@example.test>',
+        'Assisted-by: <Claude Code>', 'Co-authored-by: <one@example.test>',
         'Assisted-by: Claude Code:unfamiliar', 'Co-authored-by: Claude Code', 'Co-authored-by: one@example.test',
         co('Copilot', 'absent@example.test'), co('Claude Code', typo), 'Reviewed-by: Claude Code']],
     (['Assisted-by: Claude Code', '', 'marker closing paragraph'], none),
@@ -101,6 +108,8 @@ eligibility = [
     (other, ['Co-authored-by: Developer Example <dev@exa=mple.tes>'], None, None),
     (other, [f'Assisted-by: Developer Example <{typo}>'], None, None),
     (other, [f'Assisted-by: {me[1]}'], None, None),
+    (other, [f'Assisted-by: <{me[1]}>'], None, None),
+    (other, [f'Co-authored-by: <{me[1]}>'], None, None),
     (other, [co('Claude Opus 5.6', one), 'Assisted-by: Claude Code'], None, None),
     (other, [co('Claude Opus 5.6', one), co(*me)], None, opus),
     (('Claude', one), [], None, None),
@@ -120,6 +129,39 @@ listed = list_addresses('matrix')
 for line in [f'Developer Example <{typo}>', f'Somebody <{invalid}>', f'Co-authored-by: Somebody <{invalid}>',
              co('Claude Opus 5.6', one), 'Assisted-by: Claude Code', 'Assisted-by: one@example.test']:
     assert any(found.split(None, 1)[1:] == [line] for found in listed.splitlines()), (line, listed)
+
+# Git settings, replacements and grafts cannot hide an identity from the preflight.
+init('conflict')
+named = ('Développeur', me[1])
+old = commit('conflict', message('Assisted-by: Claude Code', f'Co-authored-by: Person <{typo}>'), named)
+tip = commit('conflict', message('Assisted-by: Copilot'))
+wanted = list_addresses('conflict')
+entries = [line.split(None, 1)[1] for line in wanted.splitlines() if line.split()[1:]]
+assert sorted(entries) == sorted([f'{named[0]} <{me[1]}>', f'{me[0]} <{me[1]}>', 'Assisted-by: Claude Code',
+                                  f'Co-authored-by: Person <{typo}>', 'Assisted-by: Copilot']), wanted
+conflicts = [
+    (' -c trailer.separators=:', lambda repo: git(repo, 'config', 'trailer.separators', '=')),
+    (' --encoding=UTF-8', lambda repo: git(repo, 'config', 'i18n.logOutputEncoding', 'ISO-8859-1')),
+    (' --no-replace-objects', lambda repo: git(repo, 'replace', old, git(repo, 'commit-tree', '-m', 'marker', old + '^{tree}', env=identity))),
+    (' GIT_GRAFT_FILE=/dev/null', lambda repo: (root/repo/'.git/info/grafts').write_text(tip + '\n')),
+]
+identity = dict(PATH='/usr/bin:/bin', GIT_AUTHOR_NAME=other[0], GIT_AUTHOR_EMAIL=other[1],
+                GIT_COMMITTER_NAME=other[0], GIT_COMMITTER_EMAIL=other[1])
+for n, (guard, interfere) in enumerate(conflicts):
+    repo = f'conflict-{n}'
+    shutil.copytree(root/'conflict', root/repo)
+    interfere(repo)
+    interfere('conflict')
+    assert list_addresses(repo) == wanted, guard
+    # Without its guard, each conflict changes the listing and still succeeds.
+    assert listing.count(guard) == 1, guard
+    unguarded = subprocess.run(['bash', '-c', listing.replace(guard, '').replace('/path/to/clone', f'/fixture/{repo}')],
+                               capture_output=True)
+    assert unguarded.returncode == 0 and unguarded.stdout.strip() != wanted.encode(), (guard, unguarded)
+assert list_addresses('conflict') == wanted
+# The scanner sees the same history under all four conflicts.
+configure('conflict.db', [('work', ['conflict'], {})], **policy)
+expect('conflict.db', [old, tip], [plain_claude, (1, {('Copilot', '', '')})])
 git('matrix', 'branch', 'duplicate')
 shutil.copytree(root/'matrix', root/'alias')
 matrix = [('one', ['matrix', 'alias'], {})]

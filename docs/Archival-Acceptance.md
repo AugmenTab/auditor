@@ -103,8 +103,9 @@ The raw commits are read back to confirm that Git stored each malformed address.
 Case | Assertions
 --- | ---
 Address aliases | Both malformed forms as author and co-author, alone or with names, co-authors on and off, near misses, unlisted malformed trailers, empty addresses and raised precedence over names
-Credits | Both trailer keys, several addresses, name-only and address-only values, unlisted addresses beside familiar names, prose, repeats and several services on one commit
+Credits | Both trailer keys, several addresses, name-only and address-only values, with and without brackets, unlisted addresses beside familiar names, prose, repeats and several services on one commit
 Models and versions | Exact labels, either order, text versions such as 5.10, hyphens, closing notes, dates and unfamiliar words that leave only the service
+Preflight | Conflicting trailer separators, output encoding, a replacement ref and a graft file each leave the listing unchanged. Removing any one guard changes it
 Eligibility | AI credits alone never qualify a commit. A personal co-author beside one does
 Metrics | Shared days across services, sources, modes and languages, a multi-year gap, a deletion-only commit, a binary-only commit and the unknown group. The whole version 3 tree is compared, with versions 1 and 2 unchanged
 Policy | Overrides, ranges, fallback and detector changes while clones are absent. Credits never change

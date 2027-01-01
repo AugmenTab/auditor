@@ -172,7 +172,9 @@ trailers addressable message = case traverse field (unfold block) of
       let (name, suffix) = T.breakOn "<" value
       email <- T.stripPrefix "<" suffix >>= T.stripSuffix ">"
       let address = T.unpack email
-      if blank name || not (isSpace (T.last name)) || T.any (== '>') name
-        || not (addressable address)
+      if unnamed key name || T.any (== '>') name || not (addressable address)
         then Nothing
         else Just (Credit key (T.unpack (T.strip name)) (Just address))
+    -- Only Assisted-by may omit the name. Any name ends in a space.
+    unnamed Assisted name | T.null name = False
+    unnamed _ name = blank name || not (isSpace (T.last name))

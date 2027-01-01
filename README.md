@@ -259,8 +259,9 @@ decide the rest. All identities are placeholders.
 ### What counts as a credit
 
 - `Co-authored-by` needs a name and a configured address.
-- `Assisted-by` takes the same form, or only an address, or only a name that
-  exactly matches an entry in `names`. It never makes a commit yours.
+- `Assisted-by` takes the same form, or only an address, with or without
+  angle brackets, or only a name that exactly matches an entry in `names`. It
+  never makes a commit yours.
 - An address decides alone. A familiar name beside an unlisted address is
   not a credit.
 - Keys match in any letter case. Addresses, names and model labels match
@@ -318,13 +319,17 @@ never guesses the rest, so **list every model label you want before scanning**.
 Auditor has no built-in identities. List the ones your clones actually contain.
 Run this in Bash for each clone and keep the output private, because it can
 name other people. It reads local history only and never fetches missing objects.
+Keep every option, because they make Git read the same commits, trailers and text
+encoding as Auditor, whatever your Git settings or replacement refs say.
 
 ```bash
 (
   set -o pipefail
   listing() {
-    GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 \
-      git -C /path/to/clone log --branches --remotes --no-merges --format="$1" |
+    GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null \
+      git --no-replace-objects -c trailer.separators=: \
+      -c advice.graftFileDeprecated=false -C /path/to/clone \
+      log --branches --remotes --no-merges --encoding=UTF-8 --format="$1" |
       sort | uniq -c | sort -rn
   }
   listing '%an <%ae>' &&
