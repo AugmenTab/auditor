@@ -80,6 +80,30 @@ mv missing "other/$a"
 repeat_scan
 test "$(sql 'select status from sources')" = complete
 
+# Only repo has pending work. The other clone has the blob solely through
+# a different author's commit. Existing ledgers already contain the root.
+mv saved-a "repo/$a"
+mv saved-b "other/$b"
+echo 'fn main() {}' > repo/main.rs
+echo 'uncertain' > repo/unknown.rs
+g add .
+commit
+eligible=$(g rev-parse HEAD)
+cp repo/main.rs other/unrelated.rs
+git -C other add unrelated.rs
+git -C other commit -qm unrelated --author='Other <other@example.test>'
+mv "repo/$(object main.rs)" missing-rust
+for order in '"repo","other"' '"other","repo"'; do
+  db="complete-${order:1:2}.db"
+  config "$db" "$order"
+  repeat_scan
+  test "$(sql 'select count(*) from commits')" = 2
+  test "$(sql "select method from classifications where token='$eligible' and language='Rust'")" = syntax
+  test "$(sql "select additions from classifications where token='$eligible' and method='unclassified'")" = 1
+  /tmp/auditor export --summary-version 2
+  cp summary.json "/fixtures/rust-${order:1:2}.json"
+done
+
 # Start with an independent v1 schema captured from f0c5868.
 mkdir black
 cd black

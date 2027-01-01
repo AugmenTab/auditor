@@ -211,8 +211,9 @@ A shallow clone contributes its available history. Shallow, unavailable or
 unreadable repositories leave their logical source incomplete for retry.
 
 Each logical source counts a full commit ID once across branches and clone
-aliases, skipping its completed ledger entries. Eligible clones of the same
-source and Git object format can supply complementary objects. Failed extraction
+aliases, skipping its completed ledger entries. All accessible aliases of the same
+source and Git object format can supply complementary objects, even when
+they have no pending qualifying commits. Failed extraction
 is retried at other candidate clones. A missing or shallow alias still leaves
 a coverage warning because it may have unique refs. Days use the author's UTC
 instant. Merge traversal includes both sides, but history enumeration alone
@@ -248,7 +249,7 @@ Git supplies textual line statistics for roots and ordinary changes. Auditor
 uses the historical new path and blob for additions and the old ones for
 deletions, including detected renames. Binary entries, excluded sides and
 unchanged renames contribute no lines. An exact language override wins on
-eligible paths. Otherwise `auditor-2` uses the bundled GitHub Linguist catalog
+eligible paths. Otherwise `auditor-3` uses the bundled GitHub Linguist catalog
 (see `src/Auditor/Linguist/Catalog.hs` for the pinned revision).
 
 Auditor adds **Black** (`.blk`, canonical color `#000000`) locally in
@@ -263,8 +264,10 @@ No parser or override is required.
    an extension) and Emacs or Vim modelines in the first or last five lines.
 3. For ambiguous `.m`, look for declarations such as Mercury `:- module demo.`
    or Objective-C `@interface Demo`. A leading `fn` declaration can identify
-   Rust for ambiguous `.rs`. These limited syntax checks mask comments and
-   quoted strings and can miss valid constructs.
+   Rust for ambiguous `.rs`. Rule set `auditor-3` credits that evidence to
+   syntax. Older `auditor-2` observations retain the original extension label.
+   These limited syntax checks mask comments and quoted strings and can
+   miss valid constructs.
 
 Only a unique compatible result earns a language. Missing hints, unresolved
 ambiguity or conflicts leave lines unclassified when no single answer remains.

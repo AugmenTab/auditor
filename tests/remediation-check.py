@@ -37,3 +37,12 @@ assert len(rows) == 6 and set(rows) == {
     (old, 'unclassified', None, 2, 0), (current, 'unclassified', None, 0, 2),
     (current, 'extension', 'Black', 2, 13), (current, 'extension', 'Python', 1, 0)
 }, rows
+
+rust = read('rust-re')
+assert rust == read('rust-ot')
+assert rust['coverage']['incompleteSources'] == 0
+assert {(r['language'], r['method'], r['additions'], r['deletions'])
+        for r in rust['provenance']['history']} == {
+    ('Python', 'extension', 2, 0), ('Rust', 'syntax', 1, 0),
+    (None, 'unclassified', 1, 0)
+}

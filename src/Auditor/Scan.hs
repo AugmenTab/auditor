@@ -59,11 +59,11 @@ scanWith ::
   (FilePath -> String -> IO (Either String [Change])) ->
   (String -> [Change] -> IO Detection) ->
   IO (Int, String)
-scanWith config extract = coordinate config (\_ use -> use (\path token -> fmap Just <$> extract path token))
+scanWith config extract = coordinate config (\_ _ use -> use (\path token -> fmap Just <$> extract path token))
 
 coordinate ::
   Config ->
-  ([FilePath] -> (Extractor -> IO Report) -> IO Report) ->
+  ([FilePath] -> Set.Set FilePath -> (Extractor -> IO Report) -> IO Report) ->
   (String -> [Change] -> IO Detection) ->
   IO (Int, String)
 coordinate config prepare detect = catchJust synchronous run failure
@@ -75,12 +75,12 @@ coordinate config prepare detect = catchJust synchronous run failure
       -- An interruption must not leave an earlier success as current coverage.
       setScanStatus ledger source Incomplete
       (pending, issues) <- sourceCoverage False config ledger source paths
-      let active = nub (concatMap candidatePaths pending)
+      let active = Set.fromList (concatMap candidatePaths pending)
           initial = emptyReport {problems = Set.fromList (map describe issues)}
       report <-
         if null pending
           then pure initial
-          else prepare active $ \extract ->
+          else prepare (nub paths) active $ \extract ->
             foldM (accumulate (ingest ledger source extract)) initial pending
       -- Stored days remain authoritative even when the source is missing.
       reconcileDeclarations ledger source (modeOn config source)

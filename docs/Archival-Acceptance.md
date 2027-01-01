@@ -77,11 +77,14 @@ Run `bash tests/verify.sh remediation export` to exercise the following cases.
 - Gitlinks added, updated and removed, mixed Python edits, and transitions to
   and from a regular Black file. No submodule commit objects are present.
 - Aliases in both orders, split object stores, total failure with no partial
-  records and successful retry.
+  records and successful retry. An alias with only an unrelated author’s
+  new commit supplies a missing Rust blob in both orders. SQLite and v2
+  JSON distinguish syntax evidence from unresolved .rs activity.
 - A schema 1 fixture from the reviewed release, export before migration, scan
   migration preserving dormant records, mixed rule versions, immutable prior
   overrides, unresolved additions and deletions, backup and offline re-export.
 - Black creation, edits, deletion, renames in both directions, exclusions, UTC
   boundaries, exact metrics and decoded v1 and v2 reports.
 - Rejected inputs and busy ledgers preserve previously successful products.
-  An initialized ledger without observations exports successfully.
+  This includes a v1 marker with either or both v2 classification tables.
+  Genuine v1 and initialized zero-activity ledgers export successfully.

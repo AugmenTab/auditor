@@ -10,6 +10,7 @@ import Data.Char (isHexDigit)
 import Data.IORef
 import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Maybe (catMaybes, fromMaybe)
 import GHC.Foreign (peekCString)
 import GHC.IO.Encoding (getFileSystemEncoding)
@@ -56,21 +57,23 @@ store path = do
   pure (Store path (B.unpack (B.init algorithm)) directory)
 
 extractChanges :: FilePath -> String -> IO (Either String [Change])
-extractChanges repo oid = withExtractors [repo] $ \extract ->
+extractChanges repo oid = withExtractors [repo] (Set.singleton repo) $ \extract ->
   fmap (fromMaybe []) <$> extract repo oid
 
 -- Scope scratch indexes and batch readers to this logical source. Only use
 -- alternate stores with the same object format. Never share a clone's config,
 -- working tree, index, hooks or info/attributes.
-withExtractors :: [FilePath] -> (Extractor -> IO a) -> IO a
-withExtractors paths action = do
+withExtractors :: [FilePath] -> Set.Set FilePath -> (Extractor -> IO a) -> IO a
+withExtractors paths active action = do
   stores <- catMaybes <$> mapM (fmap (either (const Nothing) Just) . tryIOError . store) paths
   let open readers [] = action $ \path oid -> case lookup path readers of
         Nothing -> pure (Left unavailable)
         Just readCommit -> either (const (Left unavailable)) Right <$> tryIOError (readCommit oid)
       open readers (current : rest) =
         withReader current stores $ \reader -> open ((clone current, reader) : readers) rest
-  open [] stores
+  -- An alias with no pending commits may still hold a required blob.
+  -- Only candidate origins need a scratch index and batch reader.
+  open [] [s | s <- stores, Set.member (clone s) active]
   where
     unavailable = "Incomplete historical Git change data"
 
