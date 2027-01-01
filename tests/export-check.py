@@ -22,8 +22,8 @@ def export():
     run(binary,'export','--config','auditor.json')
     assert snap.is_file() and summary.is_file(), 'Export did not create both offline archive files'
 
-def reject(command, pattern):
-    result = run(binary,command,success=False)
+def reject(command, pattern, *args):
+    result = run(binary,command,*args,success=False)
     message = result.stderr + result.stdout
     assert result.returncode != 0 and re.search(pattern,message,re.I), (command,message)
     for secret in secrets:
@@ -139,6 +139,24 @@ with subprocess.Popen(['stdbuf','-oL','sqlite3',ledger.name],
         assert (snap.read_bytes(), summary.read_bytes()) == previous
     finally:
         writer_lock.communicate('ROLLBACK;\n', timeout=10)
+
+# A downgraded marker must not turn recorded provenance into unknowns.
+for omitted in [None, 'classification_runs', 'classifications']:
+    path = root / f'downgraded-{omitted}'
+    shutil.copyfile(snap, path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute('select count(*) from classifications').fetchone()[0] > 0
+        db.execute('pragma foreign_keys=off')
+        if omitted:
+            db.execute('drop table ' + omitted)
+        db.execute('pragma user_version=1')
+        db.commit()
+    original = path.read_bytes()
+    configure(ledger=path.name)
+    for version in ['1', '2']:
+        reject('export', 'export|ledger', '--summary-version', version)
+        assert path.read_bytes() == original
+        assert (snap.read_bytes(), summary.read_bytes()) == previous
 
 for name in ['missing', 'wrong/ledger', 'empty', 'corrupt', 'unrelated', 'spoof', 'future', 'orphan']:
     path = root/name

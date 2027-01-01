@@ -127,7 +127,7 @@ migrate conn = do
       if (objects :: Int) == 0
         then mapM_ (SQL.execute_ conn) (versionOne ++ versionTwo)
         else fail "Unsupported ledger version 0 in nonempty database"
-    1 -> checkTables conn versionOne >> mapM_ (SQL.execute_ conn) versionTwo
+    1 -> checkVersionOne conn >> mapM_ (SQL.execute_ conn) versionTwo
     2 -> checkTables conn (versionOne ++ versionTwo)
     _ -> fail ("Unsupported ledger version " ++ show version)
 
@@ -139,11 +139,20 @@ checkTables conn ddl = do
   let expected = [SQL.Only statement | SQL.Query statement <- ddl, "CREATE TABLE" `Text.isPrefixOf` statement]
   unless (all (`elem` tables) expected) (fail "Invalid Auditor schema")
 
+-- Schema 2 extends schema 1. A stale version marker must never hide
+-- retained evidence or start a second migration over a partial schema.
+checkVersionOne :: SQL.Connection -> IO ()
+checkVersionOne conn = do
+  checkTables conn versionOne
+  [SQL.Only count] <-
+    SQL.query_ conn "SELECT count(*) FROM sqlite_master WHERE type='table' AND lower(name) IN ('classification_runs','classifications')"
+  unless (count == (0 :: Int)) (fail "Contradictory ledger version")
+
 checkVersion :: SQL.Connection -> IO ()
 checkVersion conn = do
   [SQL.Only version] <- SQL.query_ conn "PRAGMA user_version"
   case version :: Int of
-    1 -> checkTables conn versionOne
+    1 -> checkVersionOne conn
     2 -> checkTables conn (versionOne ++ versionTwo)
     _ -> fail "Unsupported ledger version"
 
