@@ -15,7 +15,7 @@ import Data.Text.Encoding.Error (lenientDecode)
 import System.FilePath (takeFileName)
 
 ruleVersion :: String
-ruleVersion = "auditor-2/" ++ catalogRevision
+ruleVersion = "auditor-3/" ++ catalogRevision
 
 -- Local additions stay independent of the generated Linguist catalog.
 data LocalLanguage = LocalLanguage
@@ -141,7 +141,7 @@ syntax candidates source
     [("Mercury", Syntax) | any mercury code] ++ [("Objective-C", Syntax) | any objc code]
   -- Validate the .rs extension against a function declaration because
   -- Linguist also lists RenderScript and XML for this suffix.
-  | "Rust" `elem` candidates && length candidates > 1 = [("Rust", Extension) | any rust code]
+  | "Rust" `elem` candidates && length candidates > 1 = [("Rust", Syntax) | any rust code]
   | otherwise = []
   where
     code = map (dropWhile isSpace) (lines (active source))

@@ -46,7 +46,8 @@ main = do
   verify "src/Dockerfile" "FROM scratch" "Dockerfile" Filename
   verify "src/a.hs" "x = 1" "Haskell" Extension
   verify "a.py" "x = 1" "Python" Extension
-  verify "src/lib.rs" "fn f() {}" "Rust" Extension
+  verify "src/lib.rs" "fn f() {}" "Rust" Syntax
+  expect cfg "Inconclusive Rust suffix" [added "src/lib.rs" "uncertain"] [unknown 1 0]
   verify "a.m" mercury "Mercury" Syntax
   verify "b.m" objc "Objective-C" Syntax
   verify "bin/run" script "Python" Shebang
