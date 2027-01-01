@@ -127,6 +127,45 @@ Known limits:
 
 Independent review is outstanding. No real repository or address was used.
 
+## AI services and historical addresses
+
+This change adds `aiServices`, `authorAddressAliases`, ledger schema 4 and
+`--summary-version 3`. `src/Auditor/Assistance.hs` turns a recognized trailer
+into configured labels and a numeric version. `src/Auditor/History.hs` reads
+`Assisted-by` and accepts a malformed address only when it is listed.
+`src/Auditor/Ledger.hs` stores the credits in the same savepoint as the
+commit's activity, completion marker and mode. `src/Auditor/Metrics.hs` unions
+dates at every level. Summary versions 1 and 2 keep their contracts, and the
+mode precedence is unchanged.
+
+Migration from schemas 1, 2 and 3 keeps every record and adds no credits.
+Earlier positive matches are reported with an unknown service.
+
+On 1 January 2027, all 17 verification groups, including the new `services`
+group, passed on Linux x86_64 with networking disabled and Git 2.30.2. As
+before, the run used a temporary Dockerfile with only the digest changed, to
+the amd64 image of the same `haskell:9.6.7` index, because the pinned arm64
+image cannot run on that host. `bash tests/verify.sh` itself was not completed,
+and this change is unverified on Linux aarch64. The preflight also passed on
+Git 2.56.1. Ormolu 0.3.1.0 and HLint 3.2.8 reported nothing.
+
+Known limits:
+
+- Only configured identities and model labels are recognized. An unfamiliar
+  word in a display name leaves the model and version unknown, permanently for
+  that commit. Complete the preflight and a disposable scan first.
+- The final paragraph must contain only trailers, as before.
+- `Assisted-by` values in other formats, such as an agent and model joined by a
+  colon, count only when the whole value is listed in `names`. Their model and
+  version stay unknown.
+- Configurations that only use `aiCoAuthorEmails` now also match those
+  addresses in `Assisted-by` trailers, for newly recorded commits.
+- Work authored directly by an agent, and assistance without a trailer, are
+  not detected.
+
+Independent review is outstanding. No real repository, address or message was
+used.
+
 ## Scan and export measurements
 
 The timings and executable sizes below compare `f0c5868` with `8646353`.

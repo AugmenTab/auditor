@@ -17,7 +17,7 @@ The root object covers the full local ledger, including archived activity. All f
 
 ## Language objects
 
-`language` is the Unicode language name as stored. Four fields each contain a metrics object. `overall` covers all activity, `independent` and `ai-assisted` cover activity with that effective mode, and `unassigned` covers the rest. The mode comes from a source declaration, a recorded AI co-author match or the configured fallback, in that order. The report does not say which one applied. Each mode has its own dates and span. Modes can overlap on the same date, which counts only once in `overall`.
+`language` is the Unicode language name as stored. Four fields each contain a metrics object. `overall` covers all activity, `independent` and `ai-assisted` cover activity with that effective mode, and `unassigned` covers the rest. The mode comes from a source declaration, a recorded AI trailer match or the configured fallback, in that order. The report does not say which one applied. Each mode has its own dates and span. Modes can overlap on the same date, which counts only once in `overall`.
 
 ## Metrics objects
 
@@ -58,6 +58,40 @@ v1 semantics. The default and `--summary-version 1` still emit exactly v1.
   activity. Look up `language` equal to `Black` to obtain `extension` equal
   to `.blk` and `color` equal to `#000000`. The upstream catalog revision
   does not imply upstream recognition of Black.
+
+## Version 3
+
+`auditor export --summary-version 3` sets `schemaVersion` to integer 3 and
+adds the required root object `assistance`. Every version 2 field keeps its
+meaning. See the [synthetic example](../examples/summary-v3.json).
+
+`assistance` covers commits whose effective mode is `ai-assisted` and that have
+a nonzero addition or deletion in some language, including deletion-only
+commits. Independent and unassigned commits never appear, even when the private
+ledger retains AI evidence for them.
+
+| Object | Fields |
+| --- | --- |
+| `assistance` | `overall` activity, and a `services` array |
+| Service | `service` (string or `null`), `overall` activity, and a `models` array |
+| Model | `model` (string or `null`), `overall` activity, and a `versions` array |
+| Version | `version` (string or `null`) and `overall` activity |
+
+- An activity object has `activeDays`, `span`, `average` and `yearly` as defined
+  for metrics objects. It has no line counts. Churn is reported only by language.
+- JSON `null` marks an unknown label and is never a configured one. A `null`
+  service covers AI-assisted commits with no recognized service: those assigned
+  by a declaration or the fallback, and matches from older ledgers or from
+  `aiCoAuthorEmails`. Its `models` array is empty, as is the `versions` array of
+  a `null` model.
+- Each array holds one object per label, in ascending Unicode code point order,
+  with `null` last. Versions sort as text, so `5.10` comes before `5.6`.
+- A commit counts under every service, model and version it credits. Each
+  parent counts distinct dates across its children, so child days can add up to
+  more than the parent. `assistance.overall` counts each date once.
+
+Service and model labels come from the configuration and are public. The report
+contains no addresses, trailer names or messages.
 
 The SQLite snapshot preserves the ledger schema and individual records with
 either report version. Only the snapshot supports restoration.

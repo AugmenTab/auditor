@@ -1,5 +1,4 @@
 """Trace AI co-author evidence from real commits to records and exports."""
-import json
 import re
 import shutil
 import sqlite3
@@ -7,102 +6,10 @@ import subprocess
 from contextlib import closing
 from pathlib import Path
 
-root = Path('/fixture')
-binary = '/tmp/auditor'
-me = ('Developer Example', 'developer@example.test')
-other = ('Other Person', 'other@example.test')
-claude, codex = 'claude@example.test', 'codex@example.test'
-independent, assisted = 'independent', 'ai-assisted'
-# Identities and message text must never reach a ledger, report or diagnostic.
-private = ['developer', 'claude', 'codex', 'example.test', 'co-authored', 'marker', '/fixture']
+from evidence import (absent, assisted, binary, claude, codex, commit, configure, dump, evidence_tables, git, independent,
+                      init, list_addresses, listing, me, measured, modes, other, query, report, root, run, scan, scan_twice, trailer)
+
 policy = dict(emails=[me[1]], aiCoAuthorEmails=[claude, codex], fallbackMode=independent)
-evidence_tables = ['commits', 'language_counts', 'classification_runs', 'classifications',
-                   'co_author_checks', 'declarations']
-
-
-def configure(ledger, sources, **settings):
-    sources = [dict(id=s, paths=p, **extra) for s, p, extra in sources]
-    (root/'auditor.json').write_text(json.dumps(dict(settings, ledger=ledger, sources=sources)))
-
-
-def run(*args, failure=None, cwd=root, **options):
-    result = subprocess.run(args, cwd=cwd, capture_output=True, timeout=60, **options)
-    log = (result.stdout + result.stderr).decode()
-    if failure:
-        assert result.returncode and re.search(failure, log, re.I), (args, log)
-    else:
-        assert result.returncode == 0, (args, log)
-    if args[0] == binary:
-        assert not [s for s in private if s in log.lower()], log
-    return result.stdout.decode().strip()
-
-
-def scan(failure=None):
-    run(binary, 'scan', failure=failure)
-
-
-def git(repo, *args, **options):
-    return run('git', '-C', str(root/repo), *args, **options)
-
-
-def init(repo):
-    run('git', 'init', '-q', '-b', 'main', repo)
-
-
-def commit(repo, message, author=me, day='2024-01-01', committer=other, name='code.py'):
-    path = root/repo/name
-    path.write_text((path.read_text() if path.exists() else '') + 'marker = 1\n')
-    git(repo, 'add', '.')
-    environment = dict(PATH='/usr/bin:/bin', HOME='/fixture',
-                       GIT_AUTHOR_NAME=author[0], GIT_AUTHOR_EMAIL=author[1],
-                       GIT_COMMITTER_NAME=committer[0], GIT_COMMITTER_EMAIL=committer[1],
-                       GIT_AUTHOR_DATE=day + 'T12:00:00Z', GIT_COMMITTER_DATE=day + 'T12:00:00Z')
-    git(repo, 'commit', '-q', '--cleanup=verbatim', '-F', '-', input=message, env=environment)
-    return git(repo, 'rev-parse', 'HEAD')
-
-
-def trailer(*people):
-    lines = ''.join(f'Co-authored-by: {name} <{email}>\n' for name, email in people)
-    return f'marker subject\n\nmarker body\n\n{lines}'.encode()
-
-
-def query(ledger, statement):
-    with closing(sqlite3.connect(root/ledger)) as db:
-        return sorted(db.execute(statement), key=repr)
-
-
-def dump(ledger):
-    return {t: query(ledger, 'select * from ' + t) for t in ['sources', *evidence_tables]}
-
-
-def modes(ledger):
-    """Each token's retained evidence (None when unchecked) and effective mode."""
-    return {t: (matched, mode) for t, matched, mode in query(ledger, '''
-        select token, matched, mode from commits
-        left join co_author_checks using(source,token) left join declarations using(source,token)''')}
-
-
-def scan_twice(ledger):
-    scan()
-    first = dump(ledger)
-    scan()
-    assert dump(ledger) == first
-    return modes(ledger)
-
-
-def report(version='1'):
-    run(binary, 'export', '--summary-version', version)
-    for path in [root/'snapshot.sqlite', root/'summary.json']:
-        found = [s for s in private if s.encode() in path.read_bytes().lower()]
-        assert not found, (path, found)
-    data = json.loads((root/'summary.json').read_text())
-    assert data['schemaVersion'] == int(version)
-    return {row['language']: row for row in data['languages']}
-
-
-def measured(metrics):
-    return metrics['activeDays'], metrics['additions'], metrics['deletions']
-
 
 # Expected evidence for a qualifying commit, or None when it is excluded.
 # The pair holds personal co-authorship disabled, then enabled.
@@ -146,15 +53,9 @@ for enabled, column in [(False, 2), (True, 3)]:
         assert sum(r[3] for r in query(ledger, 'select * from language_counts')) == len(expected)
 
 # The documented address listing must run as written and find both agents.
-listing, = [b for b in re.findall(r'```bash\n(.*?)```', Path('/work/README.md').read_text(), re.S) if 'trailers:key' in b]
-
-
-def list_addresses(repo, **options):
-    return run('bash', '-c', listing.replace('/path/to/clone', f'/fixture/{repo}'), **options)
-
-
 listed = list_addresses('matrix')
-assert {f'Claude <{claude}>', f'Codex <{codex}>'} <= {line.split(None, 1)[1] for line in listed.splitlines() if ' ' in line.strip()}
+lines = {line.split(None, 1)[1] for line in listed.splitlines() if ' ' in line.strip()}
+assert {f'Co-authored-by: Claude <{claude}>', f'Co-authored-by: Codex <{codex}>', f'{me[0]} <{me[1]}>'} <= lines
 # A missing parent must fail the listing, even when a remote could supply it.
 shutil.copytree(root/'matrix', root/'partial')
 missing = tokens[0]
@@ -232,11 +133,6 @@ scan_twice('fresh/recovered.db')
 after = dump('fresh/recovered.db')
 assert {t: after[t] for t in evidence_tables} == {t: restored[t] for t in evidence_tables}
 assert after['sources'] == [('assisted-course', 'complete'), ('personal', 'complete')]
-
-
-def absent(ledger, token):
-    for table in evidence_tables:
-        assert not query(ledger, f"select * from {table} where token='{token}'"), table
 
 
 # Required content goes missing, then returns.
@@ -331,7 +227,7 @@ configure('unchecked.db', source, **policy)
 assert scan_twice('unchecked.db') == {t: (None, independent) for t in unchecked}
 
 # Supported older ledgers export in place and migrate without new evidence.
-for version in [1, 2]:
+for version in [1, 2, 3]:
     for populated in [False, True]:
         ledger = f'legacy-{version}-{populated}.db'
         with closing(sqlite3.connect(root/ledger)) as db:
@@ -344,23 +240,28 @@ for version in [1, 2]:
                     db.execute("insert into language_counts values (?,?,'Python',1,0)", (source_id, token))
                     if mode:
                         db.execute('insert into declarations values (?,?,?)', (source_id, token, mode))
-                    if version == 2:
+                    if version >= 2:
                         db.execute("insert into classification_runs values (?,?,'earlier')", (source_id, token))
                         db.execute("insert into classifications values (?,?,'Python','extension',1,0)", (source_id, token))
+                if version == 3:
+                    db.execute("insert into co_author_checks values ('personal',?,0), ('personal',?,1)", (plain, matched))
                 db.commit()
         before = (root/ledger).read_bytes()
-        tables = ['commits', 'language_counts'] + ['classification_runs', 'classifications'] * (version == 2)
+        tables = ['commits', 'language_counts'] + ['classification_runs', 'classifications'] * (version >= 2) + ['co_author_checks'] * (version == 3)
         records = {t: query(ledger, 'select * from ' + t) for t in tables}
         configure(ledger, [('personal', ['personal'], {})] if populated else [], **policy)
         baseline = report()
-        assert report('2') == baseline
+        assert report('2') == report('3') == baseline
         assert (root/ledger).read_bytes() == before
         assert query('snapshot.sqlite', 'pragma user_version') == [(version,)]
         assert set(baseline) == ({'Python'} if populated else set())
         scan()
-        assert query(ledger, 'pragma user_version') == [(3,)]
-        assert query(ledger, 'select * from co_author_checks') == []
+        assert query(ledger, 'pragma user_version') == [(4,)]
+        assert query(ledger, 'select * from service_credits') == []
+        if version < 3:
+            assert query(ledger, 'select * from co_author_checks') == []
         assert {t: query(ledger, 'select * from ' + t) for t in tables} == records
-        # Only the policy applies. The stored trailer match is not reconstructed.
-        assert modes(ledger) == ({plain: (None, independent), matched: (None, independent), 'old': (None, assisted)} if populated else {})
+        # Only policy and stored evidence apply. No trailer is read again.
+        checks = {plain: (0, independent), matched: (1, assisted)} if version == 3 else {plain: (None, independent), matched: (None, independent)}
+        assert modes(ledger) == ({**checks, 'old': (None, assisted)} if populated else {})
         assert set(report()) == set(baseline)

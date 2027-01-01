@@ -12,6 +12,7 @@ module Auditor.Ledger
     completed,
     completedTokens,
     foldDaily,
+    foldAssisted,
     Historical (..),
     classificationHistory,
     setDeclaration,
@@ -22,13 +23,15 @@ module Auditor.Ledger
   )
 where
 
-import Auditor.Config (AgentCheck (..), Mode, modeName, parseMode)
+import Auditor.Assistance (Assistance (..))
+import Auditor.Config (AgentCheck (..), Mode (..), modeName, parseMode)
 import Auditor.Language (Observation (..), methodName)
 import Auditor.Ledger.Schema
 import Control.Exception (mask, onException)
 import Control.Monad (forM_, unless, when)
 import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 import Data.Text (pack, unpack)
 import Data.Time (Day)
@@ -131,6 +134,23 @@ foldDaily (Ledger conn) initial step = SQL.fold_
     mode <- traverse parseMode raw
     pure $! step acc lang mode day plus minus
 
+-- Dates of effectively AI-assisted commits with language churn, once for each
+-- recognized service. Nothing means that no service is known.
+foldAssisted :: Ledger -> a -> (a -> Maybe Assistance -> Day -> a) -> IO a
+foldAssisted (Ledger conn) initial step = do
+  [SQL.Only version] <- SQL.query_ conn "PRAGMA user_version" :: IO [SQL.Only Int]
+  let credits
+        | version < 4 = "SELECT DISTINCT NULL, NULL, NULL, day FROM commits"
+        | otherwise =
+          "SELECT DISTINCT service, nullif(model,''), nullif(version,''), day \
+          \FROM commits LEFT JOIN service_credits USING(source,token)"
+      assisted =
+        " JOIN declarations USING(source,token) WHERE mode = ? AND EXISTS (SELECT 1 FROM language_counts l \
+        \WHERE l.source = commits.source AND l.token = commits.token AND (additions>0 OR deletions>0))"
+  SQL.fold conn (credits <> assisted) (SQL.Only (modeName AIAssisted)) initial $
+    \acc (label, model, version', day) ->
+      pure $! step acc (fmap (\name -> Assistance name ((,) <$> model <*> pure version')) label) day
+
 recordCommit :: Ledger -> Activity -> IO ()
 recordCommit ledger@(Ledger conn) activity = atomic ledger $ do
   runBeamSqlite conn $ do
@@ -153,7 +173,14 @@ recordCommit ledger@(Ledger conn) activity = atomic ledger $ do
       -- A missing row means unchecked, never a negative result.
       runInsert $
         insert (dbCoAuthorChecks schema) $
-          insertValues [Check s t (agent == Matched) | let agent = activityAgent activity, agent /= Unchecked]
+          insertValues [Check s t (agent /= NoMatch) | let agent = activityAgent activity, agent /= Unchecked]
+      runInsert $
+        insert (dbServiceCredits schema) $
+          insertValues
+            [ Credit s t (pack name) (maybe "" (pack . fst) detail) (pack (fromMaybe "" (snd =<< detail)))
+              | Matched found <- [activityAgent activity],
+                Assistance name detail <- Set.toList found
+            ]
       runInsert $ insert (dbClassificationRuns schema) (insertValues [Run s t (pack (activityRule activity))])
       runInsert $
         insert (dbLanguageCounts schema) $
@@ -224,7 +251,7 @@ reconcileDeclarations ledger@(Ledger conn) source resolve = atomic ledger $ do
       \LEFT JOIN declarations USING(source, token) WHERE source = ?"
       (SQL.Only source)
   forM_ rows $ \(token, day, matched, current) ->
-    case resolve (maybe Unchecked (\found -> if found then Matched else NoMatch) matched) day of
+    case resolve (maybe Unchecked (\found -> if found then Matched Set.empty else NoMatch) matched) day of
       desired | fmap modeName desired == current -> pure ()
       Just mode -> setDeclaration ledger source token mode
       Nothing -> SQL.execute conn "DELETE FROM declarations WHERE source = ? AND token = ?" (source, token)

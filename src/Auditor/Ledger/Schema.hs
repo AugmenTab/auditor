@@ -114,6 +114,23 @@ instance Table CheckT where
   data PrimaryKey CheckT f = CheckKey (C f Text) (C f Text) deriving (Generic, Beamable)
   primaryKey = CheckKey <$> checkSource <*> checkToken
 
+-- Empty strings mean unknown. SQLite treats nulls in a key as distinct, which
+-- would let an incomplete credit repeat.
+data CreditT f = Credit
+  { creditSource :: C f Text,
+    creditToken :: C f Text,
+    creditService :: C f Text,
+    creditModel :: C f Text,
+    creditVersion :: C f Text
+  }
+  deriving (Generic, Beamable)
+
+instance Table CreditT where
+  data PrimaryKey CreditT f = CreditKey (C f Text) (C f Text) (C f Text) (C f Text) (C f Text)
+    deriving (Generic, Beamable)
+  primaryKey =
+    CreditKey <$> creditSource <*> creditToken <*> creditService <*> creditModel <*> creditVersion
+
 data LedgerDb f = LedgerDb
   { dbSources :: f (TableEntity SourceT),
     dbCommits :: f (TableEntity CommitT),
@@ -122,6 +139,7 @@ data LedgerDb f = LedgerDb
     dbClassificationRuns :: f (TableEntity RunT),
     dbClassifications :: f (TableEntity ClassificationT),
     dbCoAuthorChecks :: f (TableEntity CheckT),
+    dbServiceCredits :: f (TableEntity CreditT),
     dbDeclarations :: f (TableEntity DeclarationT)
   }
   deriving (Generic, Database Sqlite)
@@ -129,20 +147,20 @@ data LedgerDb f = LedgerDb
 schema :: DatabaseSettings Sqlite LedgerDb
 schema = defaultDbSettings
 
+-- Each version extends the previous one.
+versions :: [[SQL.Query]]
+versions = [versionOne, versionTwo, versionThree, versionFour]
+
 -- Called under the operation's initial exclusive transaction.
 migrate :: SQL.Connection -> IO ()
 migrate conn = do
   [SQL.Only version] <- SQL.query_ conn "PRAGMA user_version"
-  case version :: Int of
-    0 -> do
+  if version == 0
+    then do
       [SQL.Only objects] <- SQL.query_ conn "SELECT count(*) FROM sqlite_master"
-      if (objects :: Int) == 0
-        then mapM_ (SQL.execute_ conn) (versionOne ++ versionTwo ++ versionThree)
-        else fail "Unsupported ledger version 0 in nonempty database"
-    1 -> checkVersion conn >> mapM_ (SQL.execute_ conn) (versionTwo ++ versionThree)
-    2 -> checkVersion conn >> mapM_ (SQL.execute_ conn) versionThree
-    3 -> checkVersion conn
-    _ -> fail ("Unsupported ledger version " ++ show version)
+      unless ((objects :: Int) == 0) (fail "Unsupported ledger version 0 in nonempty database")
+    else checkVersion conn
+  mapM_ (SQL.execute_ conn) (concat (drop version versions))
 
 -- Match the table definitions shipped by Auditor. A user_version alone is
 -- not a database identity. SQLite preserves these definitions in VACUUM INTO.
@@ -152,25 +170,21 @@ checkTables conn ddl = do
   let expected = [SQL.Only statement | SQL.Query statement <- ddl, "CREATE TABLE" `Text.isPrefixOf` statement]
   unless (all (`elem` tables) expected) (fail "Invalid Auditor schema")
 
--- Each schema extends the previous one. A stale version marker must never hide
--- retained evidence or start a second migration over a partial schema.
-checkAbsent :: SQL.Connection -> [String] -> IO ()
-checkAbsent conn later = do
+-- A stale version marker must never hide retained evidence or start a second
+-- migration over a partial schema.
+checkAbsent :: SQL.Connection -> [SQL.Query] -> IO ()
+checkAbsent conn ddl = do
   tables <- SQL.query_ conn "SELECT lower(name) FROM sqlite_master WHERE type='table'"
+  let later = [name | SQL.Query statement <- ddl, "CREATE" : "TABLE" : name : _ <- [Text.words statement]]
   unless (all (`notElem` map SQL.fromOnly tables) later) (fail "Contradictory ledger version")
 
 checkVersion :: SQL.Connection -> IO ()
 checkVersion conn = do
   [SQL.Only version] <- SQL.query_ conn "PRAGMA user_version"
-  case version :: Int of
-    1 -> do
-      checkTables conn versionOne
-      checkAbsent conn ["classification_runs", "classifications", "co_author_checks"]
-    2 -> do
-      checkTables conn (versionOne ++ versionTwo)
-      checkAbsent conn ["co_author_checks"]
-    3 -> checkTables conn (versionOne ++ versionTwo ++ versionThree)
-    _ -> fail "Unsupported ledger version"
+  unless (version >= 1 && version <= length versions) (fail ("Unsupported ledger version " ++ show version))
+  let (present, later) = splitAt version versions
+  checkTables conn (concat present)
+  checkAbsent conn (concat later)
 
 validateExport :: SQL.Connection -> IO ()
 validateExport conn = do
@@ -217,4 +231,15 @@ versionThree =
     \ matched INTEGER NOT NULL CHECK(matched IN (0,1)), PRIMARY KEY(source,token),\
     \ FOREIGN KEY(source,token) REFERENCES commits(source,token)) WITHOUT ROWID",
     "PRAGMA user_version = 3"
+  ]
+
+-- Recognized service, model and version labels for positive checks. A check
+-- without credits matched an identity that has no known service.
+versionFour :: [SQL.Query]
+versionFour =
+  [ "CREATE TABLE service_credits (source TEXT NOT NULL, token TEXT NOT NULL,\
+    \ service TEXT NOT NULL CHECK(service<>''), model TEXT NOT NULL, version TEXT NOT NULL,\
+    \ CHECK(version='' OR model<>''), PRIMARY KEY(source,token,service,model,version),\
+    \ FOREIGN KEY(source,token) REFERENCES co_author_checks(source,token)) WITHOUT ROWID",
+    "PRAGMA user_version = 4"
   ]

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # All fixture files and processes live on the same isolated Linux filesystem.
 set -euo pipefail
-groups=(bootstrap config ledger history changes language scan authorship assistance metrics summary production export remediation archive release)
+groups=(bootstrap config ledger history changes language scan authorship assistance services metrics summary production export remediation archive release)
 if (($#)); then groups=("$@"); fi
 (
   cd /work
@@ -23,14 +23,14 @@ for group in "${groups[@]}"; do
     remediation) bash tests/remediation-check.sh; python3 tests/remediation-check.py /fixtures ;;
     config) /tmp/acceptance config; bash tests/config-cli.sh ;;
     summary) TZ=EST5 /tmp/acceptance summary; bash tests/encoding-check.sh ;;
-    export|archive|assistance|release)
+    export|archive|assistance|services|release)
       mkdir "/fixtures/$group"
       ln -sfn "/fixtures/$group" /fixture
       if [[ $group == export ]]; then
         /tmp/auditor export --help > /fixture/help
         (cd /fixture && python3 /work/tests/export-check.py)
-      elif [[ $group == assistance ]]; then
-        (cd /fixture && python3 /work/tests/assistance-check.py)
+      elif [[ $group == assistance || $group == services ]]; then
+        (cd /fixture && python3 -B "/work/tests/$group-check.py")
       else
         if [[ $group == release ]]; then bash tests/release-native.sh; fi
         (cd /fixture && python3 /work/tests/archive-check.py)

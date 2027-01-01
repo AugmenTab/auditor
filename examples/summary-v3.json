@@ -1,0 +1,510 @@
+{
+  "schemaVersion": 3,
+  "timezone": "UTC",
+  "definitions": {
+    "activeDays": "Distinct UTC author dates with nonzero language additions or deletions.",
+    "span": "First and last active UTC dates, inclusive.",
+    "average": "Active days divided by inclusive calendar years, including zero years and counting partial years once."
+  },
+  "classification": {
+    "ruleVersion": "auditor-3/ebda35ed17a8c60935e25f0a9845507b1417e479",
+    "catalogRevision": "ebda35ed17a8c60935e25f0a9845507b1417e479"
+  },
+  "coverage": {
+    "incompleteSources": 0,
+    "limitation": "Observed Git activity only. Missing observations do not establish inactivity."
+  },
+  "provenance": {
+    "unknownCommits": 0,
+    "history": [
+      {
+        "ruleVersion": "auditor-3/ebda35ed17a8c60935e25f0a9845507b1417e479",
+        "language": "Haskell",
+        "method": "extension",
+        "additions": 2,
+        "deletions": 0
+      },
+      {
+        "ruleVersion": "auditor-3/ebda35ed17a8c60935e25f0a9845507b1417e479",
+        "language": "Python",
+        "method": "extension",
+        "additions": 5,
+        "deletions": 2
+      }
+    ],
+    "localLanguages": [
+      {
+        "language": "Black",
+        "extension": ".blk",
+        "color": "#000000"
+      }
+    ]
+  },
+  "assistance": {
+    "overall": {
+      "activeDays": 5,
+      "span": {
+        "first": "2019-12-31",
+        "last": "2022-03-04"
+      },
+      "average": {
+        "numerator": 5,
+        "denominator": 4
+      },
+      "yearly": [
+        {
+          "year": 2019,
+          "activeDays": 1
+        },
+        {
+          "year": 2020,
+          "activeDays": 0
+        },
+        {
+          "year": 2021,
+          "activeDays": 0
+        },
+        {
+          "year": 2022,
+          "activeDays": 4
+        }
+      ]
+    },
+    "services": [
+      {
+        "service": "Claude",
+        "overall": {
+          "activeDays": 4,
+          "span": {
+            "first": "2019-12-31",
+            "last": "2022-03-03"
+          },
+          "average": {
+            "numerator": 1,
+            "denominator": 1
+          },
+          "yearly": [
+            {
+              "year": 2019,
+              "activeDays": 1
+            },
+            {
+              "year": 2020,
+              "activeDays": 0
+            },
+            {
+              "year": 2021,
+              "activeDays": 0
+            },
+            {
+              "year": 2022,
+              "activeDays": 3
+            }
+          ]
+        },
+        "models": [
+          {
+            "model": "Opus",
+            "overall": {
+              "activeDays": 3,
+              "span": {
+                "first": "2019-12-31",
+                "last": "2022-03-02"
+              },
+              "average": {
+                "numerator": 3,
+                "denominator": 4
+              },
+              "yearly": [
+                {
+                  "year": 2019,
+                  "activeDays": 1
+                },
+                {
+                  "year": 2020,
+                  "activeDays": 0
+                },
+                {
+                  "year": 2021,
+                  "activeDays": 0
+                },
+                {
+                  "year": 2022,
+                  "activeDays": 2
+                }
+              ]
+            },
+            "versions": [
+              {
+                "version": "4.1",
+                "overall": {
+                  "activeDays": 1,
+                  "span": {
+                    "first": "2022-03-01",
+                    "last": "2022-03-01"
+                  },
+                  "average": {
+                    "numerator": 1,
+                    "denominator": 1
+                  },
+                  "yearly": [
+                    {
+                      "year": 2022,
+                      "activeDays": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "version": "5.6",
+                "overall": {
+                  "activeDays": 2,
+                  "span": {
+                    "first": "2019-12-31",
+                    "last": "2022-03-02"
+                  },
+                  "average": {
+                    "numerator": 1,
+                    "denominator": 2
+                  },
+                  "yearly": [
+                    {
+                      "year": 2019,
+                      "activeDays": 1
+                    },
+                    {
+                      "year": 2020,
+                      "activeDays": 0
+                    },
+                    {
+                      "year": 2021,
+                      "activeDays": 0
+                    },
+                    {
+                      "year": 2022,
+                      "activeDays": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "model": "Sonnet",
+            "overall": {
+              "activeDays": 1,
+              "span": {
+                "first": "2022-03-03",
+                "last": "2022-03-03"
+              },
+              "average": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "yearly": [
+                {
+                  "year": 2022,
+                  "activeDays": 1
+                }
+              ]
+            },
+            "versions": [
+              {
+                "version": null,
+                "overall": {
+                  "activeDays": 1,
+                  "span": {
+                    "first": "2022-03-03",
+                    "last": "2022-03-03"
+                  },
+                  "average": {
+                    "numerator": 1,
+                    "denominator": 1
+                  },
+                  "yearly": [
+                    {
+                      "year": 2022,
+                      "activeDays": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "model": null,
+            "overall": {
+              "activeDays": 1,
+              "span": {
+                "first": "2022-03-03",
+                "last": "2022-03-03"
+              },
+              "average": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "yearly": [
+                {
+                  "year": 2022,
+                  "activeDays": 1
+                }
+              ]
+            },
+            "versions": []
+          }
+        ]
+      },
+      {
+        "service": "Codex",
+        "overall": {
+          "activeDays": 1,
+          "span": {
+            "first": "2019-12-31",
+            "last": "2019-12-31"
+          },
+          "average": {
+            "numerator": 1,
+            "denominator": 1
+          },
+          "yearly": [
+            {
+              "year": 2019,
+              "activeDays": 1
+            }
+          ]
+        },
+        "models": [
+          {
+            "model": null,
+            "overall": {
+              "activeDays": 1,
+              "span": {
+                "first": "2019-12-31",
+                "last": "2019-12-31"
+              },
+              "average": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "yearly": [
+                {
+                  "year": 2019,
+                  "activeDays": 1
+                }
+              ]
+            },
+            "versions": []
+          }
+        ]
+      },
+      {
+        "service": null,
+        "overall": {
+          "activeDays": 2,
+          "span": {
+            "first": "2019-12-31",
+            "last": "2022-03-04"
+          },
+          "average": {
+            "numerator": 1,
+            "denominator": 2
+          },
+          "yearly": [
+            {
+              "year": 2019,
+              "activeDays": 1
+            },
+            {
+              "year": 2020,
+              "activeDays": 0
+            },
+            {
+              "year": 2021,
+              "activeDays": 0
+            },
+            {
+              "year": 2022,
+              "activeDays": 1
+            }
+          ]
+        },
+        "models": []
+      }
+    ]
+  },
+  "languages": [
+    {
+      "language": "Haskell",
+      "overall": {
+        "activeDays": 2,
+        "span": {
+          "first": "2019-12-31",
+          "last": "2022-03-03"
+        },
+        "average": {
+          "numerator": 1,
+          "denominator": 2
+        },
+        "yearly": [
+          {
+            "year": 2019,
+            "activeDays": 1
+          },
+          {
+            "year": 2020,
+            "activeDays": 0
+          },
+          {
+            "year": 2021,
+            "activeDays": 0
+          },
+          {
+            "year": 2022,
+            "activeDays": 1
+          }
+        ],
+        "additions": 2,
+        "deletions": 0
+      },
+      "independent": {
+        "activeDays": 0,
+        "span": null,
+        "average": null,
+        "yearly": [],
+        "additions": 0,
+        "deletions": 0
+      },
+      "ai-assisted": {
+        "activeDays": 2,
+        "span": {
+          "first": "2019-12-31",
+          "last": "2022-03-03"
+        },
+        "average": {
+          "numerator": 1,
+          "denominator": 2
+        },
+        "yearly": [
+          {
+            "year": 2019,
+            "activeDays": 1
+          },
+          {
+            "year": 2020,
+            "activeDays": 0
+          },
+          {
+            "year": 2021,
+            "activeDays": 0
+          },
+          {
+            "year": 2022,
+            "activeDays": 1
+          }
+        ],
+        "additions": 2,
+        "deletions": 0
+      },
+      "unassigned": {
+        "activeDays": 0,
+        "span": null,
+        "average": null,
+        "yearly": [],
+        "additions": 0,
+        "deletions": 0
+      }
+    },
+    {
+      "language": "Python",
+      "overall": {
+        "activeDays": 5,
+        "span": {
+          "first": "2019-12-31",
+          "last": "2022-03-04"
+        },
+        "average": {
+          "numerator": 5,
+          "denominator": 4
+        },
+        "yearly": [
+          {
+            "year": 2019,
+            "activeDays": 1
+          },
+          {
+            "year": 2020,
+            "activeDays": 0
+          },
+          {
+            "year": 2021,
+            "activeDays": 0
+          },
+          {
+            "year": 2022,
+            "activeDays": 4
+          }
+        ],
+        "additions": 5,
+        "deletions": 2
+      },
+      "independent": {
+        "activeDays": 1,
+        "span": {
+          "first": "2019-12-31",
+          "last": "2019-12-31"
+        },
+        "average": {
+          "numerator": 1,
+          "denominator": 1
+        },
+        "yearly": [
+          {
+            "year": 2019,
+            "activeDays": 1
+          }
+        ],
+        "additions": 1,
+        "deletions": 0
+      },
+      "ai-assisted": {
+        "activeDays": 5,
+        "span": {
+          "first": "2019-12-31",
+          "last": "2022-03-04"
+        },
+        "average": {
+          "numerator": 5,
+          "denominator": 4
+        },
+        "yearly": [
+          {
+            "year": 2019,
+            "activeDays": 1
+          },
+          {
+            "year": 2020,
+            "activeDays": 0
+          },
+          {
+            "year": 2021,
+            "activeDays": 0
+          },
+          {
+            "year": 2022,
+            "activeDays": 4
+          }
+        ],
+        "additions": 4,
+        "deletions": 2
+      },
+      "unassigned": {
+        "activeDays": 0,
+        "span": null,
+        "average": null,
+        "yearly": [],
+        "additions": 0,
+        "deletions": 0
+      }
+    }
+  ]
+}

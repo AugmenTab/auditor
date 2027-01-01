@@ -100,7 +100,7 @@ The operating system owns scheduling. A later cron entry can call `scan` at any 
 ### 6.1 Configured repositories and read-only ingestion
 
 - Accept only explicitly configured local repository paths. Do not discover repositories or traverse directories looking for clones.
-- Recognize the user's Git identity from explicitly configured names and/or email aliases. Prefer exact structured email matches where present; support exact structured author-name matching and optional exact parsed standard co-author trailers. Never count an arbitrary mention in a commit message as authorship.
+- Recognize the user's Git identity from explicitly configured names and/or email aliases. Prefer exact structured email matches where present; support exact structured author-name matching, explicitly listed historical address strings that are not valid emails, and optional exact parsed standard co-author trailers. Never count an arbitrary mention in a commit message as authorship.
 - Scan all local branches and locally available remote-tracking branches. No ref selection options in 0.1. Record this policy. Read only locally present objects. Never fetch missing objects, contact remotes, switch branches, check out files, update refs, write to repositories or invoke hooks.
 - Obtain added/deleted line counts from Git diff statistics, not from the current contents of a worktree. Root commits and ordinary non-merge commits must be supported. By default omit merge commits' diff statistics to avoid counting integrated changes again; retain qualifying ordinary commits reachable through the selected refs. Document that merge-only resolutions and inaccessible or shallow history may be missed.
 - Use a structured, robust Git output format with unambiguous boundaries, including filenames containing whitespace; treat binary entries as non-line-based and do not invent line counts. Handle deletion-only commits. Classify a rename deliberately; an unchanged rename is not a code-writing day.
@@ -142,9 +142,9 @@ Only two substantive categories are supported:
 
 Git author identity alone cannot establish authorship mode. An unspecified record has no mode assigned; it is reported separately as unclassified activity, not silently cast into one of the two categories.
 
-Support repository defaults and explicit date ranges within each repository. A matching range takes precedence over the repository default. Reject conflicting overlapping ranges. Below both, a retained match between a valid co-author trailer and an exact configured AI address means AI-assisted. An optional global fallback mode comes last. Leave unmatched activity unassigned.
+Support repository defaults and explicit date ranges within each repository. A matching range takes precedence over the repository default. Reject conflicting overlapping ranges. Below both, a retained match between a valid `Co-authored-by` or `Assisted-by` trailer and an exact configured AI identity means AI-assisted. An optional global fallback mode comes last. Leave unmatched activity unassigned.
 
-Record the trailer result once per commit, separately from the effective mode, as matched, checked without a match, or unchecked. Keep it when a declaration overrides it, when configuration changes and after the repository disappears. AI identities never make a commit eligible. Store no address, agent name or message. Treat undecodable evidence as incomplete coverage. Do not infer assistance from dates or assume unreviewed automated activity qualifies. No per-commit overrides in 0.1.
+Record the trailer result once per commit, separately from the effective mode, as matched, checked without a match, or unchecked. Keep it when a declaration overrides it, when configuration changes and after the repository disappears. AI identities never make a commit eligible. Store no address, trailer name or message. One narrow exception covers public labels: for a recognized credit, store the configured service label and, when the trailer states them in the documented form, a configured model label and a numeric version. Treat undecodable evidence as incomplete coverage. Do not infer assistance from dates or assume unreviewed automated activity qualifies. No per-commit overrides in 0.1.
 
 Store or apply these declarations independently from immutable imported line counts. Updating a classification should change the applicable breakdown without creating new activity, and must remain possible for already imported records even after the original repository disappears. The config plus the existing scanner may provide this workflow; no extra CLI command or elaborate audit log is required. Individual lines and mixed-mode contributions need not be split. The interface must document that mode labels are self-reported or based on explicitly supplied evidence, not forensic truth.
 
@@ -167,6 +167,8 @@ A language day requires a nonzero textual addition or deletion in that language.
 
 Derive activity dates from Git author timestamps in UTC. Use UTC for declaration ranges and year boundaries, independent of the host timezone. No timezone setting is needed.
 
+Report the same measures, without churn, for effectively AI-assisted activity by service, by model within a service and by version within a model. A commit counts under every service it credits. Compute each parent from the union of its dates. Keep assistance with no known service separate.
+
 These statistics describe observed Git activity. Neither the span, the number of calendar years touched nor the average establishes duration of experience. Do not compute years of experience or equivalent full-time effort. Keep any future self-assessments separate from measured activity.
 
 Line changes measure churn, not original source written, code quality, difficulty, or productivity. Generated files, whole-file moves, refactors and shared authorship can distort totals. For a positively matched co-author, the observed commit's churn is shared contribution evidence, not a claim of exclusive authorship; do not invent fractional splits.
@@ -181,9 +183,9 @@ The minimal conceptual model is logical repositories/sources, qualifying commits
 
 - Keep database, local config and exports out of public Git repositories; never log sensitive data to shared CI, PRs, or external service calls.
 - Store only permitted identifiers needed to recognize already processed commits; use source aliases or redaction where repository names are sensitive. Private data stays local unless the user explicitly authorizes a particular transfer.
-- Export requires a valid, existing ledger. Rejected inputs must leave previous exports intact. Preserve initialized zero-activity ledgers. Scans migrate v1 and v2 to v3 transactionally. Keep earlier methods, rule versions and unresolved volumes unknown when never recorded.
+- Export requires a valid, existing ledger. Rejected inputs must leave previous exports intact. Preserve initialized zero-activity ledgers. Scans migrate v1, v2 and v3 to v4 transactionally. Keep earlier methods, rule versions and unresolved volumes unknown when never recorded.
 - After scanning, produce a consistent SQLite snapshot using a supported backup method. Never blindly copy a database with uncheckpointed transactions. The snapshot is private and must restore independently of source repositories.
-- Also produce one sanitized, versioned JSON summary through the required Fleece schemas. Include UTC, metric definitions, rule versions, coverage limitations, the three metrics and authorship breakdowns. Include churn only for languages. Exclude project identifiers, paths, commit identifiers, personal details and source text. V1 describes the running classifier. V2 also reports historical method and version counts, known unresolved volume, unknown legacy commit count and local language metadata. No CSV, selectable scopes or export filters in 0.1.
+- Also produce one sanitized, versioned JSON summary through the required Fleece schemas. Include UTC, metric definitions, rule versions, coverage limitations, the three metrics and authorship breakdowns. Include churn only for languages. Exclude project identifiers, paths, commit identifiers, personal details and source text. V1 describes the running classifier. V2 also reports historical method and version counts, known unresolved volume, unknown legacy commit count and local language metadata. V3 adds AI-assisted activity by service, model and version. No CSV, selectable scopes or export filters in 0.1.
 - Document and test a backup-and-restore procedure into a fresh location, with source repos absent; records and metrics must survive. Recommend a verified off-device copy using already available storage, under the user's control. No cloud account, upload, or purchase is required.
 - Keep operational cost zero for ordinary local use; neither scanning nor exporting requires the network or an AI model.
 - Defer consistent reads during active scans to the 0.2 service. Export remains an offline operation.
@@ -243,23 +245,17 @@ Deliver the third command, `serve`, and the minimal UI described in section 7. E
 
 When useful, support external consumers of the documented summaries, improve language classification, package the binary for additional architectures, and document optional OS-level cron/systemd configuration. Automatic ingestion of trusted coding-agent attribution could be considered later, but it must feed the same two-category model. Do not introduce an application-managed scheduler or server dependency. A public profile card, external hosting or any larger feature requires a separate product decision.
 
-### Proposed — metrics by AI service
+### Implemented — metrics by AI service
 
-Status: proposed, not scheduled or designed in detail.
+Status: implemented for 0.1, pending independent review. Sections 6.4 to 6.6 hold the requirements.
 
-Track which AI service assisted each AI-assisted commit, such as Claude, Codex or Copilot, plus the model and version when known. Report the section 6.5 activity metrics by service, model and version.
+`aiServices` maps exact addresses and names to a service label and its model labels. `Co-authored-by` and `Assisted-by` trailers are both credited. Ledger schema 4 keeps the recognized service, model and version, and `--summary-version 3` reports their activity. Recorded commits are never re-examined, so complete this configuration before the first real preservation scan.
 
-- **Timing.** Record the service before the first real preservation scan. Auditor currently keeps only whether an AI address matched, and it never re-examines a recorded commit. Commits scanned earlier would lack these details and any `Assisted-by` match, and recovering them would need the original repositories.
-- **Configuration.** Map each configured AI address to a service name. One service can use several addresses. Addresses match exactly, including letter case.
-- **Model and version.** Read them from the trailer's display name. For example, `Claude Opus 5.6` gives service Claude, model Opus and version 5.6. Leave either one unknown when the trailer does not state it, as with `Copilot`. Never guess from dates.
-- **`Assisted-by` trailers.** Count them as AI assistance, like a matched `Co-authored-by`. They may hold only a name, such as `Assisted-by: Claude Code`, so match exact configured names as well as addresses. They never make a commit eligible.
-- **Storage.** Keep only the recognized service, model and version, never the address, raw trailer text or message. Section 6.4 currently forbids storing an agent name, so that rule needs an explicit exception.
-- **Counting.** A commit can credit several services or models. Count it under each one, and use the union for AI-assisted totals so nothing is counted twice.
-- **Unknown service.** Work marked AI-assisted by a declaration or the fallback mode, without a matching trailer, has no known service. Report it separately.
+Model and version are both recorded, and `Assisted-by` is recognized. Both were open questions in the proposal.
 
-### Proposed — malformed author addresses
+### Implemented — malformed author addresses
 
-Status: proposed. Git records whatever address was configured, including typos such as `dev.example.test` or `dev@exa=mple.test`. Auditor rejects these as author aliases, so the commits are skipped. Allow an exact, explicitly configured alias even when it is not a valid address. Settle this before the first real preservation scan as well.
+Status: implemented for 0.1, pending independent review. `authorAddressAliases` lists historical address strings exactly as Git stored them, such as `dev.example.test` or `dev@exa=mple.test`. Ordinary addresses stay strictly validated. Settle the list before the first real preservation scan as well.
 
 ## 9. Implementation and verification
 

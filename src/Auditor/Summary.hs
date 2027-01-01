@@ -5,7 +5,7 @@ module Auditor.Summary (summaryJSON) where
 import Auditor (SummaryVersion (..))
 import Auditor.Language (LocalLanguage (..), black, catalogRevision, ruleVersion)
 import Auditor.Ledger (Historical (..), Ledger, classificationHistory)
-import Auditor.Metrics (LanguageMetrics (..), Metrics (..), fullLedgerMetrics)
+import Auditor.Metrics (Activity (..), Group (..), LanguageMetrics (..), Metrics (..), assistedMetrics, fullLedgerMetrics)
 import Data.ByteString.Lazy (ByteString)
 import qualified Data.Map.Strict as Map
 import Data.Ratio (denominator, numerator, (%))
@@ -21,6 +21,7 @@ data Summary = Summary
     classification :: (String, String),
     coverage :: (Int, String),
     provenance :: Maybe Provenance,
+    assistance :: Maybe (Activity, [Group]),
     languages :: [(String, LanguageMetrics)]
   }
 
@@ -40,13 +41,16 @@ summaryJSON :: SummaryVersion -> Ledger -> IO ByteString
 summaryJSON format ledger = do
   evidence <- case format of
     V1 -> pure Nothing
-    V2 -> do
+    _ -> do
       (legacy, rows) <- classificationHistory ledger
       pure (Just (Provenance legacy rows [black]))
+  services <- case format of
+    V3 -> Just <$> assistedMetrics ledger
+    _ -> pure Nothing
   (results, incomplete) <- fullLedgerMetrics ledger
   let summary =
         Summary
-          { version = case format of V1 -> 1; V2 -> 2,
+          { version = case format of V1 -> 1; V2 -> 2; V3 -> 3,
             timezone = "UTC",
             definitions =
               Definitions
@@ -56,6 +60,7 @@ summaryJSON format ledger = do
             classification = (ruleVersion, catalogRevision),
             coverage = (length incomplete, "Observed Git activity only. Missing observations do not establish inactivity."),
             provenance = evidence,
+            assistance = services,
             languages = Map.toAscList results
           }
   pure (Backend.encode summarySchema summary)
@@ -70,7 +75,47 @@ summarySchema =
       F.#+ F.required "classification" classification classificationSchema
       F.#+ F.required "coverage" coverage coverageSchema
       F.#+ F.optional "provenance" provenance provenanceSchema
+      F.#+ F.optional "assistance" assistance assistanceSchema
       F.#+ F.required "languages" languages (F.list languageSchema)
+
+assistanceSchema :: F.Schema Encoder (Activity, [Group])
+assistanceSchema =
+  F.objectNamed "Assistance" $
+    F.constructor (,)
+      F.#+ F.required "overall" fst activitySchema
+      F.#+ F.required "services" snd (F.list serviceSchema)
+
+serviceSchema :: F.Schema Encoder Group
+serviceSchema =
+  F.objectNamed "Service" $
+    F.constructor Group
+      F.#+ F.optionalNullable F.EmitNull "service" groupLabel F.string
+      F.#+ F.required "overall" groupActivity activitySchema
+      F.#+ F.required "models" subgroups (F.list modelSchema)
+
+modelSchema :: F.Schema Encoder Group
+modelSchema =
+  F.objectNamed "Model" $
+    F.constructor Group
+      F.#+ F.optionalNullable F.EmitNull "model" groupLabel F.string
+      F.#+ F.required "overall" groupActivity activitySchema
+      F.#+ F.required "versions" subgroups (F.list versionSchema)
+
+versionSchema :: F.Schema Encoder Group
+versionSchema =
+  F.objectNamed "Version" $
+    F.constructor (\label dates -> Group label dates [])
+      F.#+ F.optionalNullable F.EmitNull "version" groupLabel F.string
+      F.#+ F.required "overall" groupActivity activitySchema
+
+activitySchema :: F.Schema Encoder Activity
+activitySchema =
+  F.objectNamed "Activity" $
+    F.constructor Activity
+      F.#+ F.required "activeDays" (\(Activity days _ _ _) -> days) F.int
+      F.#+ F.optionalNullable F.EmitNull "span" (\(Activity _ range _ _) -> range) spanSchema
+      F.#+ F.optionalNullable F.EmitNull "average" (\(Activity _ _ average _) -> average) fractionSchema
+      F.#+ F.required "yearly" (\(Activity _ _ _ annual) -> annual) (F.list yearlySchema)
 
 provenanceSchema :: F.Schema Encoder Provenance
 provenanceSchema =

@@ -35,9 +35,9 @@ def records(path):
     flags = 'mode=rw' if path == ledger else 'mode=ro&immutable=1'
     with closing(sqlite3.connect(f'{path.as_uri()}?{flags}',uri=True)) as db:
         assert db.execute('pragma integrity_check').fetchall() == [('ok',)]
-        assert db.execute('pragma user_version').fetchone() == (3,)
+        assert db.execute('pragma user_version').fetchone() == (4,)
         assert not db.execute('pragma foreign_key_check').fetchall()
-        return {t:sorted(db.execute('select * from '+t).fetchall()) for t in ['sources','commits','language_counts','declarations','classification_runs','classifications','co_author_checks']}
+        return {t:sorted(db.execute('select * from '+t).fetchall()) for t in ['sources','commits','language_counts','declarations','classification_runs','classifications','co_author_checks','service_credits']}
 
 run('bash','-euc', '''git init -q -b main PrivateRepo
 cd PrivateRepo
@@ -142,8 +142,9 @@ with subprocess.Popen(['stdbuf','-oL','sqlite3',ledger.name],
 
 # A wrong marker must not turn recorded evidence into unknowns. Any one
 # table from a later schema contradicts an older marker.
-later = ['classifications', 'classification_runs', 'co_author_checks']
-for marker, kept in [(1, later), *[(1, [t]) for t in later], (2, later), (3, later[:2]), (3, later[2:])]:
+later = ['classifications', 'classification_runs', 'co_author_checks', 'service_credits']
+for marker, kept in [(1, later), *[(1, [t]) for t in later], (2, later), (2, later[:3]), (3, later), (3, later[:2]), (3, later[2:3]),
+                     (4, later[:3]), (4, later[3:])]:
     path = root / f'marked-{marker}-{"-".join(kept)}'
     shutil.copyfile(snap, path)
     with closing(sqlite3.connect(path)) as db:
@@ -157,7 +158,7 @@ for marker, kept in [(1, later), *[(1, [t]) for t in later], (2, later), (3, lat
     configure(ledger=path.name)
     reject('scan', 'ledger|failed')
     assert path.read_bytes() == original
-    for version in ['1', '2']:
+    for version in ['1', '2', '3']:
         reject('export', 'export|ledger', '--summary-version', version)
         assert path.read_bytes() == original
         assert (snap.read_bytes(), summary.read_bytes()) == previous

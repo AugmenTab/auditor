@@ -3,7 +3,17 @@
   "names": ["Casey Example"],
   "emails": ["casey@example.test"],
   "coAuthors": true,
-  "aiCoAuthorEmails": ["claude@example.test", "codex@example.test"],
+  "authorAddressAliases": ["casey.example.test"],
+  "aiServices": [
+    {
+      "service": "Claude",
+      "emails": ["claude@example.test"],
+      "names": ["Claude Code"],
+      "models": ["Opus", "Sonnet"]
+    },
+    {"service": "Codex", "emails": ["codex@example.test"]},
+    {"service": "Copilot", "names": ["Copilot"]}
+  ],
   "fallbackMode": "independent",
   "sources": [
     {

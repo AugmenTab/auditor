@@ -1,5 +1,6 @@
 module ConfigAcceptance (main) where
 
+import Auditor.Assistance (Assistance (..))
 import Auditor.Config
 import Control.Monad (forM_, unless)
 import Data.Maybe (isNothing)
@@ -30,7 +31,7 @@ main = do
   check "exact identities" (authorNames c == ["Ada Example"] && authorEmails c == ["Ada@example.test", "a@example.test"] && coAuthors c)
   check "default exclusions" (all (excluded c) ["src/vendor/F.hs", "dist/a", "generated/a", "package-lock.json"] && not (excluded c "src/vendorized/F.hs"))
   check "exact language override" (languageOverride c "src/odd.m" == Just "Mercury" && isNothing (languageOverride c "other/odd.m"))
-  let mode = modeOn c "s" Matched
+  let mode = modeOn c "s" (Matched mempty)
   check "inclusive range" (all ((== Just AIAssisted) . mode) [fromGregorian 2024 2 28, fromGregorian 2024 2 29, fromGregorian 2024 3 2])
   check "source default" (mode (fromGregorian 2024 3 3) == Just Independent)
   check "no agents or fallback by default" (null (agentEmails c) && isNothing (modeOn c "t" Unchecked (fromGregorian 2024 2 29)))
@@ -43,7 +44,11 @@ main = do
   f <- readFixture (src ++ ",\"emails\":[\"dev@example.test\"],\"aiCoAuthorEmails\":[\"claude@example.test\",\"codex@example.test\"],\"fallbackMode\":\"independent\"")
   let resolve key agent = modeOn f key agent (fromGregorian 2024 2 29)
   check "agent addresses stay separate from aliases" (agentEmails f == ["claude@example.test", "codex@example.test"] && authorEmails f == ["dev@example.test"])
-  check "range wins over evidence and fallback" (all ((== Just AIAssisted) . resolve "s") [Unchecked, NoMatch, Matched])
-  check "source default wins over evidence" (modeOn f "s" Matched (fromGregorian 2024 3 3) == Just Independent)
-  check "evidence wins over fallback" (map (resolve "t") [Matched, NoMatch, Unchecked] == [Just AIAssisted, Just Independent, Just Independent])
+  check "range wins over evidence and fallback" (all ((== Just AIAssisted) . resolve "s") [Unchecked, NoMatch, Matched mempty])
+  check "source default wins over evidence" (modeOn f "s" (Matched mempty) (fromGregorian 2024 3 3) == Just Independent)
+  check "evidence wins over fallback" (map (resolve "t") [Matched mempty, NoMatch, Unchecked] == [Just AIAssisted, Just Independent, Just Independent])
+  g <- readFixture (src ++ ",\"authorAddressAliases\":[\"dev.example.test\"],\"aiServices\":[{\"service\":\"Claude\",\"emails\":[\"claude@example.test\"],\"models\":[\"Opus\"]}]")
+  check "aliases alone configure an identity" (authorEmails g == ["dev.example.test"] && detectsAgents g && agentAddresses g == ["claude@example.test"])
+  check "canonical credit" (recognize g "Claude Opus 5.10" (Just "claude@example.test") == Just (Just (Assistance "Claude" (Just ("Opus", Just "5.10")))))
+  check "unlisted address is not a credit" (isNothing (recognize g "Claude Opus 5.10" (Just "Claude@example.test")))
   check "email only and disable defaults" (null (authorNames e) && not (coAuthors e) && not (excluded e "vendor/x"))
