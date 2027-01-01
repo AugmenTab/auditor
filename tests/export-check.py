@@ -153,6 +153,8 @@ for omitted in [None, 'classification_runs', 'classifications']:
         db.commit()
     original = path.read_bytes()
     configure(ledger=path.name)
+    reject('scan', 'ledger|failed')
+    assert path.read_bytes() == original
     for version in ['1', '2']:
         reject('export', 'export|ledger', '--summary-version', version)
         assert path.read_bytes() == original

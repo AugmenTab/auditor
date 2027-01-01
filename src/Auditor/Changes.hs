@@ -10,8 +10,8 @@ import Data.Char (isHexDigit)
 import Data.IORef
 import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
-import qualified Data.Set as Set
 import Data.Maybe (catMaybes, fromMaybe)
+import qualified Data.Set as Set
 import GHC.Foreign (peekCString)
 import GHC.IO.Encoding (getFileSystemEncoding)
 import System.Directory (getTemporaryDirectory, makeAbsolute, removeDirectoryRecursive)

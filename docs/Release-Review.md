@@ -83,7 +83,23 @@ custody checks are part of these results.
   regression and measurement programs. One root Dockerfile replaces the
   prior root build plus eleven test Dockerfiles.
 
+## Independent review corrections
+
+The follow-up to `8646353` separates candidate commit origins from available
+object stores. A same-source alias with only another author's new commit
+can supply a blob without contributing that commit. The incremental fixture
+runs both alias orders, verifies the eligible token and repeats unchanged.
+
+The `auditor-3` classifier records Rust function evidence as `syntax` and
+keeps inconclusive `.rs` files unresolved. Earlier stored methods remain
+unchanged. The ledger check rejects a v1 marker when either classification
+table is present, before migration or export. Both JSON versions exercise
+these rejection paths against existing backups.
+
 ## Scan and export measurements
+
+The timings and executable sizes below compare `f0c5868` with `8646353`.
+They predate the independent review corrections.
 
 `tests/benchmark.sh` accepts absolute executable paths inside the pinned
 image. It creates a synthetic 300-commit history with multi-file edits,
