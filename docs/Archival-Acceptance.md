@@ -12,9 +12,11 @@
 - [ ] Set `umask 077`. Prepare private config and ledger directories, group
   clone aliases under stable IDs and review exact identities, exclusions and
   mode ranges. Record intended branches and any missing local history.
-- [ ] Confirm the exact AI co-author addresses with the
-  [local preflight](../README.md#check-the-addresses-before-the-first-scan)
-  before the first scan. Completed commits are never checked again.
+- [ ] Confirm the exact AI identities, model labels and any malformed spelling
+  of your own address with the
+  [local preflight](../README.md#check-the-identities-before-the-first-scan)
+  and a disposable ledger before the first scan. Completed commits are never
+  checked again.
 - [ ] Independently sample a known matching root or ordinary commit with one
   eligible text file. In its local clone set `commit` to the full Git ID and run
   `git show --root -M --numstat --format='%H %at' "$commit"`. Record the two
@@ -46,7 +48,8 @@ LEFT JOIN co_author_checks k USING(source, token)
 ORDER BY c.day, c.source, c.token, l.language;
 ```
 
-   This query needs schema 3. For an older snapshot, omit `k.matched` and its join.
+   This query needs schema 3 or later. For an older snapshot, omit `k.matched`
+   and its join. With schema 4, also compare `SELECT * FROM service_credits`.
 
 5. Set `ledger` in a private config copy to the absolute recovered path. Export again in a separate empty directory while offline. Check coverage, yearly counts, churn, active days, first and last dates and inclusive-year averages against expectations for overall and each mode. Resolve discrepancies before reuse.
 6. Reconnect authorized local histories under the same source IDs, adjusting path aliases if needed. Run `auditor scan --config /absolute/path/recovery.json`, verify coverage and unchanged records, then check the next known change appears once across two scans. Keep earlier verified backups until a new backup has passed recovery checks.
@@ -85,12 +88,29 @@ Case | Assertions
 --- | ---
 Trailer matrix | 21 commits by personal, other and agent authors, with personal co-authorship on and off and with email and name aliases. Exact evidence and mode per commit, across duplicate refs and a clone alias
 Precedence | Range, source default, evidence, fallback and unassigned, edited while the clones are absent
-Shared day | One commit per mode on one UTC day in one language. One overall day, one day in each mode, unchanged churn in both report versions
+Shared day | One commit per mode on one UTC day in one language. One overall day, one day in each mode, unchanged churn in every report version
 Repair | Missing blob, missing commit, undecodable message and rejected write leave no partial rows. One result after repair
 Interruption | Killed at the second diff. The stored commit already has its evidence and mode
 Recovery | Snapshot alone keeps the evidence. Overrides can be applied and removed without clones
-Compatibility | Schema 1 and 2 ledgers, populated and empty, export unchanged and migrate with no invented evidence. Contradictory markers are rejected and earlier exports survive
+Compatibility | Schema 1, 2 and 3 ledgers, populated and empty, export unchanged and migrate with no invented evidence. Contradictory markers are rejected and earlier exports survive
 Privacy | No configured address, agent name, message text or path in diagnostics, snapshots or JSON
+
+## AI service and address alias checks
+
+Run `bash tests/verify.sh services config export` for the following cases.
+The raw commits are read back to confirm that Git stored each malformed address.
+
+Case | Assertions
+--- | ---
+Address aliases | Both malformed forms as author and co-author, alone or with names, co-authors on and off, near misses, unlisted malformed trailers, empty addresses and raised precedence over names
+Credits | Both trailer keys, several addresses, name-only and address-only values, with and without brackets, unlisted addresses beside familiar names, prose, repeats and several services on one commit
+Models and versions | Exact labels, either order, text versions such as 5.10, hyphens, closing notes, dates and unfamiliar words that leave only the service
+Preflight | Conflicting trailer separators, output encoding, a replacement ref and a graft file each leave the listing unchanged. Removing any one guard changes it
+Eligibility | AI credits alone never qualify a commit. A personal co-author beside one does
+Metrics | Shared days across services, sources, modes and languages, a multi-year gap, a deletion-only commit, a binary-only commit and the unknown group. The whole version 3 tree is compared, with versions 1 and 2 unchanged
+Policy | Overrides, ranges, fallback and detector changes while clones are absent. Credits never change
+Durability | Rejected credit, killed scan, undecodable message, repeat scans, clone aliases and snapshot-only recovery
+Compatibility | Schema 1, 2 and 3 ledgers export version 3 in place, then migrate with no invented service. Every contradictory marker is rejected
 
 ## Remediation checks
 
@@ -108,6 +128,6 @@ Run `bash tests/verify.sh remediation export` to exercise the following cases.
 - Black creation, edits, deletion, renames in both directions, exclusions, UTC
   boundaries, exact metrics and decoded v1 and v2 reports.
 - Rejected inputs and busy ledgers preserve previously successful products.
-  This includes a v1 marker with any later table, a v2 marker with the v3
-  table and a v3 marker missing any table.
+  This includes a v1 marker with any later table, a v2 or v3 marker
+  with a later table and a v3 or v4 marker missing any table.
   Genuine v1 and initialized zero-activity ledgers export successfully.

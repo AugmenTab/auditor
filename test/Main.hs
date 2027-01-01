@@ -92,7 +92,7 @@ smoke = do
   check
     "exact identities"
     ( authorNames sample == ["Casey Example"]
-        && authorEmails sample == ["casey@example.test"]
+        && authorEmails sample == ["casey@example.test", "casey.example.test"]
         && coAuthors sample
     )
   check "component exclusions" (excluded sample "src/vendor/a" && not (excluded sample "vendorized/a"))

@@ -17,7 +17,7 @@ cabal exec --offline -- ghc --make -dynamic -i"$probe" -isrc -outputdir "$probe"
 cd "$probe"
 echo '{"ledger":"db","names":["Fixture"],"sources":[]}' >auditor.json
 /tmp/auditor scan
-for version in 1 2; do
+for version in 1 2 3; do
   ./probe export --summary-version "$version"
   printf fleece-probe | cmp - summary.json
 done

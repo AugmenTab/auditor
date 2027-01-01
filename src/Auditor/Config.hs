@@ -14,20 +14,25 @@ module Auditor.Config
     authorEmails,
     coAuthors,
     agentEmails,
+    agentAddresses,
+    detectsAgents,
+    recognize,
     excluded,
     languageOverride,
     modeOn,
   )
 where
 
+import Auditor.Assistance (Assistance, Service (..), describe, publicLabel)
 import Control.Applicative ((<|>))
 import Control.Monad (foldM_, unless, when)
 import Data.Aeson (FromJSON, Key, Object, Value, decodeStrict', withObject, (.!=), (.:), (.:!))
 import Data.Aeson.Types (Parser, parseEither)
 import qualified Data.ByteString as BS
-import Data.Char (isAlphaNum, isAscii, isDigit, isSpace)
+import Data.Char (isAlphaNum, isAscii, isControl, isDigit, isSpace, toLower)
 import Data.List (find, foldl', isPrefixOf, tails)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Time (Day, defaultTimeLocale, parseTimeM)
 import System.Directory (makeAbsolute)
 import System.FilePath (joinPath, splitDirectories, takeDirectory, (</>))
@@ -40,8 +45,9 @@ modeName Independent = "independent"
 modeName AIAssisted = "ai-assisted"
 
 -- Whether a commit's trailers were inspected for configured AI identities.
--- Unchecked covers legacy records and scans without configured addresses.
-data AgentCheck = Unchecked | NoMatch | Matched deriving (Eq, Show)
+-- Unchecked covers legacy records and scans without configured identities. A
+-- match without assistance came from an address that has no known service.
+data AgentCheck = Unchecked | NoMatch | Matched (Set.Set Assistance) deriving (Eq, Show)
 
 data Range = Range {starts :: Day, ends :: Day, declaredMode :: Mode}
 
@@ -59,6 +65,7 @@ data Config = Config
     authorEmails :: [String],
     coAuthors :: Bool,
     agentEmails :: [String],
+    services :: [Service],
     fallbackMode :: Maybe Mode,
     exclusions :: [String],
     languages :: [(FilePath, String)]
@@ -79,11 +86,32 @@ modeOn :: Config -> String -> AgentCheck -> Day -> Maybe Mode
 modeOn c key agent day = do
   source <- find ((== key) . sourceKey) (sources c)
   let match range = starts range <= day && day <= ends range
-      detected = if agent == Matched then Just AIAssisted else Nothing
+      detected = case agent of
+        Matched _ -> Just AIAssisted
+        _ -> Nothing
   declaredMode <$> find match (modeRanges source)
     <|> defaultMode source
     <|> detected
     <|> fallbackMode c
+
+-- Every address that identifies an AI agent, with or without a service.
+agentAddresses :: Config -> [String]
+agentAddresses c = agentEmails c ++ concatMap serviceEmails (services c)
+
+detectsAgents :: Config -> Bool
+detectsAgents c = not (null (agentEmails c) && null (services c))
+
+-- Identify one credit from its display name and address. An address decides
+-- alone, so a familiar name cannot vouch for an unlisted one. The inner
+-- Nothing is a configured address without a service.
+recognize :: Config -> String -> Maybe String -> Maybe (Maybe Assistance)
+recognize c name (Just email) = case find (elem email . serviceEmails) (services c) of
+  Just service -> Just (Just (describe service name))
+  Nothing | email `elem` agentEmails c -> Just Nothing
+  Nothing -> Nothing
+recognize c value Nothing = case find (elem value . serviceNames) (services c) of
+  Just service -> Just (Just (describe service value))
+  Nothing -> recognize c "" (Just value)
 
 loadConfig :: FilePath -> IO (Either String Config)
 loadConfig file = do
@@ -108,18 +136,27 @@ parseConfig base = withObject "configuration" $ \obj -> do
   repos <- obj .: "sources" >>= mapM (parseSource base)
   names <- setting obj "names" []
   emails <- setting obj "emails" []
+  historical <- setting obj "authorAddressAliases" []
   trailers <- setting obj "coAuthors" False
   agents <- setting obj "aiCoAuthorEmails" []
+  assistants <- setting obj "aiServices" [] >>= mapM parseService
   fallback <- obj .:! "fallbackMode" >>= traverse parseMode
-  when (null names && null emails) (fail "supply author names or emails")
+  when (null names && null emails && null historical) (fail "supply author names or emails")
   unless (all nonblank names) (fail "blank author name")
   unless (all validEmail emails) (fail "invalid author email")
+  unless (all literal historical) (fail "invalid author address alias")
   unless (all validEmail agents) (fail "invalid AI co-author email")
   when (any (`elem` emails) agents) (fail "AI co-author email overlaps author emails")
+  let owners = [(identity, serviceLabel s) | s <- assistants, identity <- serviceEmails s ++ serviceNames s]
+      personal = names ++ emails ++ historical
+  when (any (`elem` personal) (agents ++ map fst owners)) (fail "AI identity overlaps author identity")
+  when (Set.size (Set.fromList (map (map toLower . serviceLabel) assistants)) /= length assistants) (fail "duplicate AI service")
+  -- A service's own label cannot name a different service.
+  consistent "ambiguous AI service identity" (owners ++ [(serviceLabel s, serviceLabel s) | s <- assistants])
   ignored <- setting obj "exclusions" defaultExclusions
   unless (all component ignored) (fail "invalid exclusion component")
   rules <- setting obj "languages" [] >>= mapM parseLanguage
-  let config = Config ledger repos names emails trailers agents fallback ignored rules
+  let config = Config ledger repos names (emails ++ historical) trailers agents assistants fallback ignored rules
       aliases = sourcePaths config
   when (Map.size (Map.fromList aliases) /= length aliases) (fail "duplicate source id")
   consistent "ambiguous clone path" [(path, key) | (key, paths) <- aliases, path <- paths]
@@ -135,6 +172,10 @@ consistent message entries = do
 
 nonblank :: String -> Bool
 nonblank s = not (all isSpace s) && '\0' `notElem` s
+
+-- Text that can occupy a Git identity field, matched exactly as written.
+literal :: String -> Bool
+literal s = nonblank s && not (any (\c -> isControl c || c `elem` ("<>" :: String)) s)
 
 validEmail :: String -> Bool
 validEmail email = case break (== '@') email of
@@ -211,6 +252,18 @@ parseSource base = withObject "source" $ \obj -> do
     (or [any (conflict r) rest | r : rest <- tails ranges])
     (fail "conflicting overlapping source ranges")
   pure (Source key paths fallback ranges)
+
+parseService :: Value -> Parser Service
+parseService = withObject "AI service" $ \obj -> do
+  service <- Service <$> obj .: "service" <*> setting obj "emails" [] <*> setting obj "names" [] <*> setting obj "models" []
+  unless (all publicLabel (serviceLabel service : serviceModels service)) (fail "invalid AI service or model label")
+  unless (all validEmail (serviceEmails service)) (fail "invalid AI service email")
+  unless (all name (serviceNames service)) (fail "invalid AI service name")
+  when (null (serviceEmails service) && null (serviceNames service)) (fail "AI service needs an email or name")
+  pure service
+  where
+    -- Trailer values arrive trimmed, and addresses belong under emails.
+    name s = literal s && '@' `notElem` s && not (isSpace (head s) || isSpace (last s))
 
 parseMode :: MonadFail m => String -> m Mode
 parseMode "independent" = pure Independent

@@ -12,7 +12,7 @@ reject() {
   shift
   if "$bin" "$@" >out 2>err; then echo "accepted invalid configuration ($pattern)" >&2; exit 1; fi
   grep -Eiq "$pattern" err || { cat err >&2; exit 1; }
-  if grep -Fq 'Private Person' err; then echo 'identity leaked' >&2; exit 1; fi
+  if grep -Eiq 'Private Person|secret|example\.test' err; then echo 'identity leaked' >&2; exit 1; fi
   test ! -e git-called
 }
 reject 'config|auditor.json' scan
@@ -45,6 +45,30 @@ bad 'AI co-author email' "$agents"'["claude@example.test","broken"]}'
 bad 'AI co-author email' "$agents"'["claude@*.test"]}'
 bad 'AI co-author email overlap' "$agents"'["claude@example.test","developer@example.test"]}'
 for value in null '"claude@example.test"' '[1]'; do bad 'aiCoAuthorEmails' "$agents$value}"; done
+aliases="${agents/aiCoAuthorEmails/authorAddressAliases}"
+for value in '""' '" "' '"Secret\u0007"' '"Secret\n"' '"<Secret"' '"Secret>"'; do bad 'author address alias' "$aliases[$value]}"; done
+for value in null '"Secret"' '[1]'; do bad 'authorAddressAliases' "$aliases$value}"; done
+bad 'AI co-author email overlap' "$agents"'["developer@example.test"],"authorAddressAliases":["Secret"]}'
+bad 'AI identity overlap' "$agents"'["claude@example.test"],"authorAddressAliases":["claude@example.test"]}'
+services="${agents/aiCoAuthorEmails/aiServices}"
+service() { bad "$1" "$services[$2]}"; }
+for label in '' ' ' 'Secret ' 'a  b' 'secret@example.test' 'home/secret' 'secret.test' 'Secret\u0007' 'Secrét' "$(printf 'a%.0s' {1..41})"; do
+  service 'service or model label' '{"service":"'"$label"'","names":["Agent"]}'
+  service 'service or model label' '{"service":"Claude","names":["Agent"],"models":["'"$label"'"]}'
+done
+service 'needs an email or name' '{"service":"Claude","models":["Opus"]}'
+for value in Secret 'secret@*.test' 'sec=ret.test'; do service 'AI service email' '{"service":"Claude","emails":["'"$value"'"]}'; done
+for value in '' ' Secret' 'Secret ' 'secret@example.test' 'Secret <x>' 'Secret\u0007'; do
+  service 'AI service name' '{"service":"Claude","names":["'"$value"'"]}'
+done
+service 'service' '{"emails":["claude@example.test"]}'
+service 'duplicate AI service' '{"service":"Claude","names":["A"]},{"service":"claude","names":["B"]}'
+service 'ambiguous AI service' '{"service":"Claude","names":["A"]},{"service":"Codex","names":["A"]}'
+service 'ambiguous AI service' '{"service":"Claude","names":["A"]},{"service":"Codex","names":["Claude"]}'
+service 'ambiguous AI service' '{"service":"Claude","emails":["a@example.test"]},{"service":"Codex","emails":["a@example.test"]}'
+service 'AI identity overlap' '{"service":"Claude","emails":["developer@example.test"]}'
+bad 'AI identity overlap' "${base%\}},"'"aiServices":[{"service":"Claude","names":["Private Person"]}]}'
+for value in null '{}' '["Claude"]'; do bad 'aiServices|AI service' "$services$value}"; done
 bad 'mode' "$agents"'[],"fallbackMode":"delegated"}'
 for value in null true; do bad 'fallbackMode' "$agents"'[],"fallbackMode":'"$value}"; done
 test ! -e ledger.db

@@ -7,9 +7,11 @@ import Auditor.Git (git, gitDirectory)
 import Auditor.Ledger (Ledger, completedTokens)
 import Control.Monad (forM)
 import qualified Data.ByteString.Char8 as B
-import Data.Char (isAlphaNum, isAscii, isSpace, toLower)
+import Data.Char (isAlphaNum, isAscii, isSpace)
 import Data.Either (fromRight)
+import Data.Foldable (toList)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (mapMaybe)
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import Data.Text.Encoding (decodeUtf8')
@@ -56,7 +58,7 @@ repository includeMerges config done path = do
     dir <- gitDirectory path
     let run = git dir
     (ok, shallow) <- run ["rev-parse", "--is-shallow-repository"]
-    let inspect = coAuthors config || not (null (agentEmails config))
+    let inspect = coAuthors config || detectsAgents config
         format = "%H%x00%at%x00%an%x00%ae%x00" ++ if inspect then "%B" else ""
     (clean, bytes) <-
       run $
@@ -97,13 +99,13 @@ records config done incomplete = go Map.empty incomplete . B.split '\0'
           _ -> go found True rest
       where
         -- Nothing means the message cannot be decoded.
-        credits = either (const Nothing) (Just . trailers) (decodeUtf8' message)
+        credits = either (const Nothing) (Just . trailers addressable) (decodeUtf8' message)
     go found _ _ = (found, True)
 
     qualifies name email credits
       | direct == Just True = Just True
       | not (coAuthors config) = direct
-      | otherwise = credits >>= \pairs -> if any (uncurry matches) pairs then Just True else direct
+      | otherwise = credits >>= \pairs -> if any personal pairs then Just True else direct
       where
         direct
           | isAgent (B.unpack email) = Just False
@@ -111,24 +113,37 @@ records config done incomplete = go Map.empty incomplete . B.split '\0'
           | otherwise = (`elem` authorNames config) <$> decode name
     -- Independent of eligibility. Evaluate strictly to release the message.
     agentCheck credits
-      | null (agentEmails config) = Just Unchecked
-      | otherwise = credits >>= \pairs -> Just $! if any (isAgent . snd) pairs then Matched else NoMatch
-    isAgent = (`elem` agentEmails config)
+      | not (detectsAgents config) = Just Unchecked
+      | otherwise =
+        credits >>= \pairs ->
+          Just $! case mapMaybe identified pairs of
+            [] -> NoMatch
+            found -> Matched $! Set.fromList (concatMap toList found)
+    identified (Credit _ name address) = recognize config name address
+    isAgent = (`elem` agentAddresses config)
+    -- Listed historical aliases are the only malformed addresses accepted.
+    addressable address = validEmail address || address `elem` authorEmails config
     decode = either (const Nothing) (Just . T.unpack) . decodeUtf8'
     preferEmail empty = not (empty || null (authorEmails config))
+    personal (Credit CoAuthored name (Just email)) = matches name email
+    personal _ = False
     matches name email
       | isAgent email = False
       | preferEmail (null email) = email `elem` authorEmails config
       | otherwise = name `elem` authorNames config
 
+data Key = CoAuthored | Assisted
+
+-- A display name and address. Assisted-by may hold only a name.
+data Credit = Credit Key String (Maybe String)
+
 -- Parse the final blank-line-separated paragraph independently of local
 -- trailer.separators, aliases and commands. A subject alone is never a trailer.
-trailers :: T.Text -> [(String, String)]
-trailers message = case traverse field (unfold block) of
+trailers :: (String -> Bool) -> T.Text -> [Credit]
+trailers addressable message = case traverse field (unfold block) of
   Just fields
     | not (null prefix) ->
-      [ pair | (key, value) <- fields, T.map toLower key == "co-authored-by", Just pair <- [identity value]
-      ]
+      mapMaybe credit fields
   _ -> []
   where
     blank = T.null . T.strip
@@ -147,11 +162,19 @@ trailers message = case traverse field (unfold block) of
       if T.null key || not (T.all (\c -> isAscii c && (isAlphaNum c || c == '-')) key)
         then Nothing
         else Just (key, T.strip value)
-    identity value = do
+    credit (key, value) = case T.toLower key of
+      "co-authored-by" -> identity CoAuthored value
+      "assisted-by"
+        | T.any (`elem` ("<>" :: String)) value -> identity Assisted value
+        | not (blank value) -> Just (Credit Assisted (T.unpack value) Nothing)
+      _ -> Nothing
+    identity key value = do
       let (name, suffix) = T.breakOn "<" value
       email <- T.stripPrefix "<" suffix >>= T.stripSuffix ">"
       let address = T.unpack email
-      if blank name || not (isSpace (T.last name)) || T.any (== '>') name
-        || not (validEmail address)
+      if unnamed key name || T.any (== '>') name || not (addressable address)
         then Nothing
-        else Just (T.unpack (T.strip name), address)
+        else Just (Credit key (T.unpack (T.strip name)) (Just address))
+    -- Only Assisted-by may omit the name. Any name ends in a space.
+    unnamed Assisted name | T.null name = False
+    unnamed _ name = blank name || not (isSpace (T.last name))

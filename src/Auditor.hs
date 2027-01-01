@@ -2,7 +2,7 @@ module Auditor (Command (..), SummaryVersion (..), options) where
 
 import Options.Applicative
 
-data SummaryVersion = V1 | V2 deriving (Eq, Show)
+data SummaryVersion = V1 | V2 | V3 deriving (Eq, Show)
 
 data Command = Scan | Export SummaryVersion deriving (Eq, Show)
 
@@ -19,12 +19,13 @@ options = info (commands <**> helper) (fullDesc <> progDesc "Local programming l
     version =
       option
         (eitherReader parseVersion)
-        ( long "summary-version" <> metavar "1|2" <> value V1
-            <> help "JSON schema (default 1, use 2 for historical classifications and colors)"
+        ( long "summary-version" <> metavar "1|2|3" <> value V1
+            <> help "JSON schema (default 1, use 2 for historical classifications and colors, 3 to add activity by AI service)"
         )
     parseVersion "1" = Right V1
     parseVersion "2" = Right V2
-    parseVersion _ = Left "Expected summary version 1 or 2"
+    parseVersion "3" = Right V3
+    parseVersion _ = Left "Expected summary version 1, 2 or 3"
     configFile =
       strOption
         ( long "config" <> metavar "FILE" <> value "auditor.json"

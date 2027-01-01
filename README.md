@@ -26,7 +26,7 @@ working directory. Keep the live ledger separate from these destinations.
   classification versions and coverage, omitting source and commit identifiers.
   Review activity patterns before sharing. It cannot restore the ledger.
 
-Export opens an existing Auditor schema 1, 2 or 3 ledger with SQLite URI
+Export opens an existing Auditor schema 1, 2, 3 or 4 ledger with SQLite URI
 `mode=rw`. It checks the table definitions, integrity and foreign keys before
 staging either output. Only `scan` initializes or migrates a ledger. A missing,
 empty file, unrelated database, corrupt input or unsupported version cannot
@@ -114,7 +114,7 @@ are unverified. See the [release review](docs/Release-Review.md).
 ## Command reference
 
 - `auditor scan [--config FILE]` imports matching local history and applies mode declarations.
-- `auditor export [--config FILE] [--summary-version 1|2]` writes both full-ledger outputs offline. Version 1 remains the default. Choose 2 for historical rule and method totals, unresolved volume and local language metadata.
+- `auditor export [--config FILE] [--summary-version 1|2|3]` writes both full-ledger outputs offline. Version 1 remains the default. Choose 2 for historical rule and method totals, unresolved volume and local language metadata. Choose 3 to add active days by AI service, model and version.
 - `auditor --help`, `auditor scan --help` and `auditor export --help` show usage.
   Invalid arguments and failed operations return nonzero.
 
@@ -172,15 +172,25 @@ their defaults. Strings must be nonblank.
   each source a unique stable string `id` and a nonempty array of clone
   `paths`. List duplicate clones as aliases under one ID. Keep that ID when
   moving a clone. Two IDs cannot own the same normalized path.
-- Supply at least one entry across the `names` and `emails` arrays. These are
-  exact Git author aliases, preserving case and whitespace. Use simple email
+- Supply at least one entry across the `names`, `emails` and
+  `authorAddressAliases` arrays. Names and emails are exact Git author aliases, preserving case and whitespace. Use simple email
   addresses such as `casey@example.test`. `coAuthors` defaults to `false`.
   Set it to `true` to request matching the same aliases in standard parsed
   co-author trailers.
-- `aiCoAuthorEmails` defaults to `[]`. List every address that identifies an
-  AI agent in `Co-authored-by` trailers. See
-  [AI co-author detection](#ai-co-author-detection). An address cannot also
-  appear in `emails`.
+- `authorAddressAliases` defaults to `[]`. Git records whatever address was
+  configured, including typing errors such as `dev.example.test` or
+  `dev@exa=mple.test`. List each of yours exactly as Git stored it, including
+  case. They work like `emails` but need not be valid addresses. Auditor never
+  corrects or guesses them. Blank entries, control characters, `<` and `>`
+  are rejected.
+- `aiServices` defaults to `[]`. Each object has a public `service` label,
+  `emails` and `names` that identify it in trailers (at least one entry
+  between them) and optional `models`. Labels use ASCII letters and digits
+  joined by single spaces or hyphens, up to 40 characters. An identity cannot
+  belong to two services or also be yours. See
+  [AI assistance and services](#ai-assistance-and-services).
+- `aiCoAuthorEmails` defaults to `[]`. It lists AI addresses without naming a
+  service. Prefer `aiServices`.
 - `fallbackMode` is an optional `independent` or `ai-assisted` mode for
   activity that no source declaration or detected trailer decides. Omit it
   to leave that activity unassigned.
@@ -206,7 +216,7 @@ Each commit takes its mode from the first rule that applies.
 
 1. A matching source date range.
 2. The source `default`.
-3. A recorded AI co-author match, as `ai-assisted`.
+3. A recorded AI trailer match, as `ai-assisted`.
 4. The global `fallbackMode`.
 5. Otherwise it stays unassigned.
 
@@ -215,84 +225,145 @@ the configuration and run `scan` again. Auditor applies the changes using
 stored UTC dates even when the source is unavailable. The scan still reports
 incomplete coverage until the source is accessible again.
 
-## AI co-author detection
+## AI assistance and services
 
-With `aiCoAuthorEmails` set, each newly recorded commit also stores whether a
-listed address appears in a valid `Co-authored-by` trailer. For example, this
-marks one collection as AI-assisted throughout and lets trailers decide the
-rest. All addresses are placeholders.
+With AI identities configured, each newly recorded commit also stores whether
+its trailers credit one, and which service, model and version they name. This
+example marks one collection as AI-assisted throughout and lets trailers
+decide the rest. All identities are placeholders.
 
 ```json
 {
   "ledger": "data/ledger.sqlite",
   "emails": ["developer@example.test"],
+  "authorAddressAliases": ["dev.example.test", "dev@exa=mple.test"],
   "coAuthors": true,
-  "aiCoAuthorEmails": ["claude@example.test", "codex@example.test"],
   "fallbackMode": "independent",
+  "aiServices": [
+    {
+      "service": "Claude",
+      "emails": ["one@example.test", "two@example.test"],
+      "names": ["Claude Code"],
+      "models": ["Opus", "Sonnet"]
+    },
+    {"service": "Codex", "emails": ["three@example.test"]},
+    {"service": "Copilot", "names": ["Copilot"]}
+  ],
   "sources": [
-    {"id": "assisted-course", "paths": ["repos/course"], "default": "ai-assisted"},
+    {"id": "course", "paths": ["repos/course"], "default": "ai-assisted"},
     {"id": "personal", "paths": ["repos/personal"]}
   ]
 }
 ```
 
-- Detection never decides which commits are yours. An agent address cannot
-  qualify a commit, even under your display name. It works with `coAuthors`
-  on or off. A commit authored directly by an agent is not detected.
-- Addresses match exactly, including case. There are no wildcards, and a `*`
-  before the `@` is taken literally. Display names, domains, message
-  text, committers, branches and dates are ignored. Every line in the final
-  paragraph of the message must be a trailer, after a subject paragraph. This
-  is stricter than Git. A note such as `(cherry picked from commit ...)` or
-  `Generated with ...` in the same paragraph hides the trailer.
-- The result is stored apart from the mode, even when a declaration decides
-  the mode. Changing or removing the declaration later reveals it without
-  the repository. A source default of `independent` overrides a match.
-- The ledger holds only matched, checked without a match, or never checked.
-  It holds no addresses, agent names, trailers or messages.
+### What counts as a credit
+
+- `Co-authored-by` needs a name and a configured address.
+- `Assisted-by` takes the same form, or only an address, with or without
+  angle brackets, or only a name that exactly matches an entry in `names`. It
+  never makes a commit yours.
+- An address decides alone. A familiar name beside an unlisted address is
+  not a credit.
+- Keys match in any letter case. Addresses, names and model labels match
+  exactly, including case. There are no wildcards, and a `*` before the `@`
+  is taken literally.
+- Every line in the final paragraph of the message must be a trailer, after a
+  subject paragraph. This is stricter than Git. A note such as
+  `(cherry picked from commit ...)` or `Generated with ...` in the same
+  paragraph hides the trailers.
+- Detection never decides which commits are yours. An agent identity cannot
+  qualify a commit, even under your display name. Detection works with
+  `coAuthors` on or off. A commit authored directly by an agent is not detected.
+
+### Models and versions
+
+The display name must read `[service] model [version]` from start to end, or
+give the version before the model. The optional first part is the `service`
+label or an entry in `names`. One closing note in parentheses is ignored. A
+version is one to three dotted numbers of up to three digits, kept as text. A
+hyphen may join the model and version.
+
+Display name | Recorded as
+--- | ---
+`Claude Opus 5.6` or `Claude Opus 5.6 (note)` | Claude, Opus, 5.6
+`Claude 3.5 Sonnet` | Claude, Sonnet, 3.5
+`Claude Opus` | Claude, Opus, unknown version
+`Claude Code` or `Claude` | Claude, unknown model
+`Claude Opus Mini 5.6` or `Claude Haiku 4` | Claude, unknown model
+
+The last row names models missing from `models`. Auditor keeps the service and
+never guesses the rest, so **list every model label you want before scanning**.
+
+### What is kept
+
+- The ledger holds whether the commit matched, did not match or was never
+  checked, plus the configured service and model labels and the version. It
+  holds no addresses, names, trailers or messages. Labels appear in reports.
+- Every distinct service, model and version on a commit is kept. Repeats
+  across keys, aliases and branches collapse.
+- Evidence is stored apart from the mode, even when a declaration decides the
+  mode. An `independent` override hides a commit's services from reports, and
+  removing it restores them without the repository.
 - A qualifying commit whose message is not valid UTF-8 cannot be checked. The
   scan reports incomplete history and retries it each time. Correcting the
   message in a private local copy gives the commit a new ID.
-- **Results are final per commit.** Changing the list affects only commits
-  recorded afterwards. Removing it keeps earlier matches. Commits recorded
-  without a list, or by an older version, stay unchecked. They can take
-  `fallbackMode`, which is policy and not evidence of inspection.
+- **Results are final per commit.** Changing these settings affects only
+  commits recorded afterwards. Commits recorded without AI identities, or by
+  an older version, stay unchecked. They can take `fallbackMode`, which is
+  policy and not evidence of inspection.
+- `aiCoAuthorEmails` still works. A match found only there is AI-assisted
+  with an unknown service. An address in both lists uses its service.
 
-### Check the addresses before the first scan
+### Check the identities before the first scan
 
-Auditor has no built-in addresses. List the ones your clones actually contain.
+Auditor has no built-in identities. List the ones your clones actually contain.
 Run this in Bash for each clone and keep the output private, because it can
 name other people. It reads local history only and never fetches missing objects.
+Keep every option, because they make Git read the same commits, trailers and text
+encoding as Auditor, whatever your Git settings or replacement refs say.
 
 ```bash
 (
   set -o pipefail
-  GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 \
-    git -C /path/to/clone log --branches --remotes --no-merges \
-    --format='%(trailers:key=Co-authored-by,valueonly)' |
-    sort | uniq -c | sort -rn || { echo 'FAILED: discard this listing' >&2; exit 1; }
+  listing() {
+    GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null \
+      git --no-replace-objects -c trailer.separators=: \
+      -c advice.graftFileDeprecated=false -C /path/to/clone \
+      log --branches --remotes --no-merges --encoding=UTF-8 --format="$1" |
+      sort | uniq -c | sort -rn
+  }
+  listing '%an <%ae>' &&
+    listing '%(trailers:key=Co-authored-by,key=Assisted-by,unfold)' ||
+    { echo 'FAILED: discard this listing' >&2; exit 1; }
 )
 ```
 
-**If it fails, discard everything it printed**, even if some addresses appear.
-A partial listing can miss an agent, and recorded commits are never rechecked.
+**If it fails, discard everything it printed**, even if some identities appear.
+A partial listing can miss one, and recorded commits are never rechecked.
 Restore the missing history and run it again before continuing.
 
-1. Copy each confirmed agent address exactly into `aiCoAuthorEmails`. Include
-   every variant, and never your own address.
-2. Point `ledger` at a new disposable file, run `auditor scan` and count the
-   results with the query below. `1` is a match, `0` is checked without a
-   match and blank is unchecked. Expect no blanks in a new ledger.
-3. Compare the matches with the listing, but do not expect equal totals. The
-   listing counts trailers by any author in one clone. The query counts your
-   qualifying commits once per source. Repeated trailers, alias clones and two
-   agents on one commit all make the listing higher. Investigate any other
-   difference for the strict trailer rule above.
-4. Delete the disposable ledger, restore the real path and scan.
+1. The first list shows authors. Copy your own ordinary addresses into
+   `emails`. Copy any malformed spelling of yours exactly into
+   `authorAddressAliases`. Check the co-author trailers for more of them.
+2. The second list shows trailers. Add each confirmed agent address to its
+   service in `aiServices`, and each `Assisted-by` value without an address
+   to `names`. Add the model labels you see. Never add your own identity.
+3. Point `ledger` at a new disposable file, run `auditor scan` and run the
+   queries below. In the first, `1` is a match, `0` is checked without a match
+   and blank is unchecked. Expect no blanks in a new ledger. The second lists
+   what was recognized. Look for services with missing models or versions.
+4. Compare the matches with the listing, but do not expect equal totals. The
+   listing counts trailers by any author in one clone. The first query counts
+   your qualifying commits once per source, and reports count distinct days.
+   Repeated trailers, alias clones and two agents on one commit all make the
+   listing higher. Investigate any other difference for the rules above.
+5. Delete the disposable ledger, restore the real path and scan.
 
 ```sql
 SELECT source, matched, count(*) FROM commits
 LEFT JOIN co_author_checks USING(source, token) GROUP BY source, matched;
+SELECT source, service, model, version, count(*) FROM service_credits
+GROUP BY source, service, model, version;
 ```
 
 ## Local history coverage
@@ -374,10 +445,12 @@ Linguist analysis.
 ## Ledger versions and reports
 
 Before upgrading, export the older ledger to a fresh directory, verify the
-copy and keep it separately. The first scan migrates schema 1 or 2 to schema 3
+copy and keep it separately. The first scan migrates schema 1, 2 or 3 to schema 4
 in an exclusive transaction without replacing any existing records. Schema 3
-adds `co_author_checks`, with one row per commit inspected for AI trailers.
-Migrated commits get no row. `classification_runs`
+added `co_author_checks`, with one row per commit inspected for AI trailers.
+Schema 4 adds `service_credits`, with one row per recognized service, model and
+version on a commit. Empty text there means unknown. Migration adds no rows to
+either table, so earlier matches keep an unknown service. `classification_runs`
 records the rule version for each newly completed commit. `classifications`
 groups its additions and deletions by method and language. An empty language
 with method `unclassified` represents unresolved volume. Neither table stores
@@ -385,14 +458,16 @@ file names or contents. Join both on `(source, token)` to inspect a private
 sample. A missing run means the earlier scanner retained no evidence. Its
 unresolved volume is unknown. Old counts remain available and unchanged.
 Exporting an older ledger alone preserves its schema. Older binaries cannot
-read schema 3. Restore the verified original separately if needed.
+read schema 4. Restore the verified original separately if needed.
 
 In the [JSON report](docs/summary-v1.md), a nonzero addition or deletion makes
 that UTC author date active for the language. Overall days count the union
 across sources and modes. A date can qualify in both modes. The span runs
 from first to last active day. Average days per year divides distinct days by
 inclusive calendar years, counting partial and intervening zero years. Empty
-groups have zero days and null span and average. Gaps may reflect incomplete
+groups have zero days and null span and average. Version 3 applies the same
+measures to AI-assisted days by service, model and version. One commit can
+count under several services, so their days do not add up to the overall total. Gaps may reflect incomplete
 coverage. Moves, generated code and refactoring can inflate churn. These
 measures cannot establish productivity, effort or years of experience.
 
