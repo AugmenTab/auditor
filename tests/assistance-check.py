@@ -157,19 +157,24 @@ listed = list_addresses('matrix')
 assert {f'Claude <{claude}>', f'Codex <{codex}>'} <= {line.split(None, 1)[1] for line in listed.splitlines() if ' ' in line.strip()}
 # A missing parent must fail the listing, even when a remote could supply it.
 shutil.copytree(root/'matrix', root/'partial')
-(root/'partial/.git/objects'/tokens[0][:2]/tokens[0][2:]).unlink()
+missing = tokens[0]
+loose = root/'partial/.git/objects'/missing[:2]/missing[2:]
+loose.unlink()
 list_addresses('partial', failure='FAILED: discard this listing')
 git('matrix', 'config', 'uploadpack.allowAnySHA1InWant', 'true')
 for key, value in [('core.repositoryformatversion', '1'), ('extensions.partialClone', 'origin'),
                    ('remote.origin.url', '/fixture/matrix'), ('remote.origin.promisor', 'true')]:
     git('partial', 'config', key, value)
+# Whether git log fetches a missing parent varies by version. Reading the object
+# directly does fetch, so it shows that the documented guards are what stop it.
+guards = "GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1"
+assert guards in listing
+read_missing = f'git -C /fixture/partial cat-file -p {missing}'
 list_addresses('partial', failure='FAILED: discard this listing')
-assert not (root/'partial/.git/objects'/tokens[0][:2]/tokens[0][2:]).exists()
-assert not list((root/'partial/.git/objects/pack').iterdir())
-# Without the guards the same clone fetches, so the check above is meaningful.
-unguarded = listing.replace("GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1", '')
-assert unguarded != listing
-run('bash', '-c', unguarded.replace('/path/to/clone', '/fixture/partial'))
+run('bash', '-c', f'{guards} {read_missing}', failure='fatal')
+assert not loose.exists() and not list((root/'partial/.git/objects/pack').iterdir())
+run('bash', '-c', read_missing)
+assert list_addresses('partial') == listed
 
 # Two commits share a UTC day and language, with one mode each.
 init('personal')
