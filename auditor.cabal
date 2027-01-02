@@ -8,6 +8,7 @@ common defaults
   default-language: Haskell2010
   build-depends: base ^>=4.18, optparse-applicative
   ghc-options: -Wall
+  extra-libraries: sqlite3
   hs-source-dirs: src
   other-modules: Auditor, Auditor.Assistance, Auditor.Config, Auditor.Changes, Auditor.Language, Auditor.Linguist.Catalog, Auditor.Git, Auditor.History, Auditor.Scan, Auditor.Ledger, Auditor.Ledger.Schema, Auditor.Metrics, Auditor.Summary
   build-depends: beam-core, beam-sqlite, sqlite-simple, json-fleece-core,

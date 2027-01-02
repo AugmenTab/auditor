@@ -1,3 +1,4 @@
+{-# LANGUAGE CApiFFI #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module Auditor.Ledger
@@ -28,7 +29,7 @@ import Auditor.Config (AgentCheck (..), Mode (..), modeName, parseMode)
 import Auditor.Language (Observation (..), methodName)
 import Auditor.Ledger.Schema
 import Control.Exception (mask, onException)
-import Control.Monad (forM_, unless, when)
+import Control.Monad (forM_, unless, void, when)
 import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -39,6 +40,7 @@ import Database.Beam
 import Database.Beam.Backend.SQL.BeamExtensions
 import Database.Beam.Sqlite (runBeamSqlite)
 import qualified Database.SQLite.Simple as SQL
+import Foreign.C.Types (CInt (..))
 import System.Directory (getFileSize, makeAbsolute)
 
 newtype Ledger = Ledger SQL.Connection
@@ -58,13 +60,26 @@ data Activity = Activity
   }
   deriving (Eq, Show)
 
+foreign import capi unsafe "sqlite3.h sqlite3_config" configureSQLite :: CInt -> CInt -> IO CInt
+
+foreign import capi "sqlite3.h value SQLITE_CONFIG_URI" uriFilenames :: CInt
+
+-- Export opens ledgers through URI filenames, which some distributions leave
+-- off by default. SQLite accepts this setting only before its first use in the
+-- process and ignores later calls.
+enableURIs :: IO ()
+enableURIs = void (configureSQLite uriFilenames 1)
+
 -- Use the scoped connection sequentially within the callback.
 withLedger :: FilePath -> Operation -> (Ledger -> IO a) -> IO a
-withLedger file Scan action = SQL.withConnection file $ \conn -> do
-  SQL.execute_ conn "PRAGMA foreign_keys = ON"
-  exclusive conn (migrate conn)
-  action (Ledger conn)
+withLedger file Scan action = do
+  enableURIs
+  SQL.withConnection file $ \conn -> do
+    SQL.execute_ conn "PRAGMA foreign_keys = ON"
+    exclusive conn (migrate conn)
+    action (Ledger conn)
 withLedger file Export action = do
+  enableURIs
   path <- makeAbsolute file
   size <- getFileSize path
   unless (size > 0) (fail "Empty ledger")

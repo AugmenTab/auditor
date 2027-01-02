@@ -29,6 +29,7 @@ for group in "${groups[@]}"; do
       if [[ $group == export ]]; then
         /tmp/auditor export --help > /fixture/help
         (cd /fixture && python3 /work/tests/export-check.py)
+        bash tests/uri-check.sh
       elif [[ $group == assistance || $group == services ]]; then
         (cd /fixture && python3 -B "/work/tests/$group-check.py")
       else

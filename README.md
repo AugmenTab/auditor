@@ -59,7 +59,9 @@ pkg-config --modversion sqlite3
 ```
 
 Check both SQLite versions against `SQLITE_VERSION`. The `systemlib` flag
-selects this library for Beam through direct-sqlite 2.3.27. Later versions
+selects this library for Beam through direct-sqlite 2.3.27. Auditor turns on
+SQLite's URI filenames itself, so export also works where a distribution leaves
+them off. Later versions
 require a newer SQLite header. In Cabal's user config
 (`cabal path` shows its location, `cabal user-config init` creates it on a
 fresh install), use `url: https://hackage.haskell.org/` under the Hackage
