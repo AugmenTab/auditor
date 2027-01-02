@@ -257,6 +257,51 @@ Model and version are both recorded, and `Assisted-by` is recognized. Both were 
 
 Status: implemented for 0.1, pending independent review. `authorAddressAliases` lists historical address strings exactly as Git stored them, such as `dev.example.test` or `dev@exa=mple.test`. Ordinary addresses stay strictly validated. Settle the list before the first real preservation scan as well.
 
+### Proposed — server-hosted collection
+
+Status: proposed, not approved. Where approved, this supersedes the "no fetching" and "no server dependency" statements above for hosted use only. Running `scan` and `export` locally must keep working without a server or network.
+
+**Goal.** A private, single-user server collects activity on a schedule, without relying on repositories being on the user's own machines. Sources include the user's repositories and those of current and future employers.
+
+**Collection**
+
+- The server keeps a persistent bare clone of every active source and fetches only new history. Clones are not deleted between scans.
+- Fetching is a separate step that runs before `scan`. The scanner stays offline and read-only. Only the fetch step has network access and credentials.
+- Credentials are read-only and separate for each employer or owner, so that one can be revoked alone. Keep them out of the configuration file, ledger, logs and exports.
+- The operating system schedules the work, for example with a systemd timer. Auditor does not gain its own scheduler.
+- Only pushed work is visible. Unpushed branches and stashes on other machines are outside coverage.
+- A failed fetch leaves the clone and recorded activity untouched. Record the last successful fetch for each source and report a source as out of date, rather than presenting old data as current.
+
+**Source lifecycle**
+
+1. *Active.* Fetched and scanned on schedule. A missing clone or failed fetch is a problem to report.
+2. *Finished.* Set by the user, for example on leaving an employer. First fetch once more if access remains, then scan. The source is finished only if that scan is complete for the history in its clone. A failed last fetch does not prevent this, but its date stays on record.
+3. *Removed.* Once a source is finished and a ledger backup containing it has been verified, its clone can be deleted. Auditor reports that it is safe to delete; the user deletes it. Recorded activity stays, and later scans do not report the missing clone as incomplete coverage.
+
+Deleting a clone is a one-way step for measurement. Later changes to language rules, identities or AI service labels cannot be applied to its commits without another copy of the repository.
+
+**Sources that can no longer be fetched.** Scan these where the clones already are, mark them finished, and use the resulting ledger to start the server's. Their repositories are never copied to the server.
+
+**Branches.** Decided: count only the main branch of every source, including employers'. There is no option to count other branches. Work that is never merged is not counted, and the user accepts losing a few days of unmerged work if access ends suddenly. This avoids counting abandoned drafts and rewritten copies of merged work.
+
+- The branch is `main` unless the source names another, such as `master` in older repositories. If the named branch does not exist, report the source as incomplete; never guess a substitute. Do not rely on the default branch recorded in a clone (`origin/HEAD`), which can still name a branch abandoned years ago.
+- Read the remote's branch as last fetched. In an ordinary clone that is the remote-tracking branch, because a local `main` can lag behind it or hold unpushed commits. Use the local branch only where no remote-tracking branch exists, as in a bare clone.
+- This applies to local scans as well as hosted ones, and replaces the all-branches policy in section 6.1.
+
+**Protection.** The server holds employers' code while a source is active, and its ledger holds source names, commit identifiers, dates and line counts. Require an encrypted disk, no public access, and encrypted backups of the ledger stored elsewhere. Add an employer's repositories only where that employer permits both the copy and the retained records.
+
+**Before the first real scan.** Recorded activity is never removed automatically, so build the branch rule and the finished status first. Fetching and scheduling can follow.
+
+**Acceptance evidence.** Use synthetic remotes to show that:
+
+- an unchanged repeat run adds nothing;
+- a failed fetch is reported and loses nothing;
+- an incomplete final scan cannot finish a source;
+- deleting a finished clone changes no totals and raises no coverage warning;
+- a ledger created on one machine continues on another under the same source IDs without double counting;
+- the branch rule excludes an unmerged branch and a rewritten copy, and reports a missing main branch;
+- no credential appears in the ledger, logs or exports.
+
 ## 9. Implementation and verification
 
 - Use synthetic or explicitly authorized, non-sensitive test fixtures, not proprietary repository contents or real private activity data.
