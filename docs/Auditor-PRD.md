@@ -257,6 +257,16 @@ Model and version are both recorded, and `Assisted-by` is recognized. Both were 
 
 Status: implemented for 0.1, pending independent review. `authorAddressAliases` lists historical address strings exactly as Git stored them, such as `dev.example.test` or `dev@exa=mple.test`. Ordinary addresses stay strictly validated. Settle the list before the first real preservation scan as well.
 
+### Proposed — server-hosted collection
+
+Status: proposed. Replaces the all-branches, no-fetching and no-server statements above where they conflict.
+
+- Auditor counts one branch in every repository, bare or not: `main`, unless the configuration names another, such as `master`. It reads `origin/main`, or plain `main` in a bare clone without `origin/main` or a repository with no remote. If the branch is missing, Auditor reports it.
+- The server keeps a clone of each repository and, on a schedule, fetches that branch into the same ref Auditor reads, then scans it. Fetching is a separate step; the scanner stays offline.
+- If a fetch fails, Auditor reports the repository as out of date and nothing is lost.
+- On leaving a job, the user does a final scan and, if it is complete, marks those repositories finished, even if they can no longer be fetched. Their measured activity stays. Before deleting a clone, the user confirms that a restored ledger backup includes the final scan and finished status, and checks the clone for anything else worth keeping, because Auditor does not preserve code.
+- Employer repositories are hosted only with permission for the copy and the retained records. Credentials are read-only and used only by the fetch step.
+
 ## 9. Implementation and verification
 
 - Use synthetic or explicitly authorized, non-sensitive test fixtures, not proprietary repository contents or real private activity data.
