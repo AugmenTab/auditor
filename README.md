@@ -464,8 +464,11 @@ The scan coordinator commits one result at a time. After interruption or
 incomplete coverage, restore missing paths and objects and rerun to retry
 unfinished reachable commits. Scans and exports require exclusive ledger access.
 
-Deduplication stops at the source boundary. Separate IDs for forks can count
-shared commits twice. Rebases and squashes may also create new IDs. There is
+Forks and projects built on each other can contain the same commits. The ledger
+records a shared commit under every source, so each source stays complete.
+Reports count it once. If its sources declare different modes, the source whose
+ID sorts first decides. Queries on the ledger itself still see every copy.
+Rebases, squashes and copied files create new commit IDs and count again. There is
 no patch equivalence check. Matching a co-author credits the whole observed
 commit as shared activity without fractional splits or claims of exclusivity.
 Only include reviewed agent work when assigning assistance. Dates alone cannot

@@ -146,15 +146,23 @@ completedTokens (Ledger conn) source = runBeamSqlite conn $ do
       pure (commitToken row)
   pure (Set.fromList (map unpack tokens))
 
+-- Forks and projects built on each other share commits under the same ID. The
+-- ledger keeps every copy, and reports read one: the first source ID in
+-- SQLite's text order. Its mode and evidence speak for the commit.
+counted :: SQL.Query
+counted = "WITH counted AS (SELECT min(source) AS source, token, min(day) AS day FROM commits GROUP BY token) "
+
 -- SQLite groups before returning rows. Neither commit IDs nor dormant
 -- evidence need to enter the report, and mode overlaps remain distinct.
 foldDaily :: Ledger -> a -> (a -> String -> Maybe Mode -> Day -> Int64 -> Int64 -> a) -> IO a
 foldDaily (Ledger conn) initial step = SQL.fold_
   conn
-  "SELECT language, mode, day, sum(additions), sum(deletions) \
-  \FROM language_counts JOIN commits USING(source,token) \
-  \LEFT JOIN declarations USING(source,token) WHERE additions>0 OR deletions>0 \
-  \GROUP BY language,mode,day"
+  ( counted
+      <> "SELECT language, mode, day, sum(additions), sum(deletions) \
+         \FROM counted JOIN language_counts USING(source,token) \
+         \LEFT JOIN declarations USING(source,token) WHERE additions>0 OR deletions>0 \
+         \GROUP BY language,mode,day"
+  )
   initial
   $ \acc (lang, raw, day, plus, minus) -> do
     mode <- traverse parseMode raw
@@ -166,14 +174,14 @@ foldAssisted :: Ledger -> a -> (a -> Maybe Assistance -> Day -> a) -> IO a
 foldAssisted (Ledger conn) initial step = do
   [SQL.Only version] <- SQL.query_ conn "PRAGMA user_version" :: IO [SQL.Only Int]
   let credits
-        | version < 4 = "SELECT DISTINCT NULL, NULL, NULL, day FROM commits"
+        | version < 4 = "SELECT DISTINCT NULL, NULL, NULL, day FROM counted"
         | otherwise =
           "SELECT DISTINCT service, nullif(model,''), nullif(version,''), day \
-          \FROM commits LEFT JOIN service_credits USING(source,token)"
+          \FROM counted LEFT JOIN service_credits USING(source,token)"
       assisted =
         " JOIN declarations USING(source,token) WHERE mode = ? AND EXISTS (SELECT 1 FROM language_counts l \
-        \WHERE l.source = commits.source AND l.token = commits.token AND (additions>0 OR deletions>0))"
-  SQL.fold conn (credits <> assisted) (SQL.Only (modeName AIAssisted)) initial $
+        \WHERE l.source = counted.source AND l.token = counted.token AND (additions>0 OR deletions>0))"
+  SQL.fold conn (counted <> credits <> assisted) (SQL.Only (modeName AIAssisted)) initial $
     \acc (label, model, version', day) ->
       pure $! step acc (fmap (\name -> Assistance name ((,) <$> model <*> pure version')) label) day
 
@@ -242,19 +250,21 @@ classificationHistory (Ledger conn) = do
   [SQL.Only version] <- SQL.query_ conn "PRAGMA user_version" :: IO [SQL.Only Int]
   if version == 1
     then do
-      [SQL.Only legacy] <- SQL.query_ conn "SELECT count(*) FROM commits"
+      [SQL.Only legacy] <- SQL.query_ conn "SELECT count(DISTINCT token) FROM commits"
       pure (legacy, [])
     else do
       [SQL.Only legacy] <-
         SQL.query_
           conn
-          "SELECT count(*) FROM commits LEFT JOIN classification_runs USING(source,token) WHERE rule IS NULL"
+          (counted <> "SELECT count(*) FROM counted LEFT JOIN classification_runs USING(source,token) WHERE rule IS NULL")
       rows <-
         SQL.query_
           conn
-          "SELECT rule, nullif(language,''), method, sum(additions), sum(deletions) \
-          \FROM classifications JOIN classification_runs USING(source,token) \
-          \GROUP BY rule,language,method ORDER BY rule,language,method"
+          ( counted
+              <> "SELECT rule, nullif(language,''), method, sum(additions), sum(deletions) \
+                 \FROM counted JOIN classifications USING(source,token) JOIN classification_runs USING(source,token) \
+                 \GROUP BY rule,language,method ORDER BY rule,language,method"
+          )
       pure (legacy, [Historical r l m a d | (r, l, m, a, d) <- rows])
 
 setDeclaration :: Ledger -> String -> String -> Mode -> IO ()

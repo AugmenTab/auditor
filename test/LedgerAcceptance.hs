@@ -67,10 +67,13 @@ emptyActivity = Activity "sourceA" c (fromGregorian 2020 1 1) Unchecked Nothing 
 verify :: Ledger -> [Activity] -> IO ()
 verify db expected = do
   actual <- classificationHistory db
-  let totals =
+  -- Reports read one copy of a shared commit, from the source that sorts first.
+  let copies = Map.fromListWith min [(activityToken activity, activitySource activity) | activity <- expected]
+      reported = [activity | activity <- expected, Map.lookup (activityToken activity) copies == Just (activitySource activity)]
+      totals =
         Map.fromListWith
           (\(x, y) (u, v) -> (x + u, y + v))
-          [(lang, (plus, minus)) | activity <- expected, Observation lang plus minus _ <- observations activity]
+          [(lang, (plus, minus)) | activity <- reported, Observation lang plus minus _ <- observations activity]
       rows = [Historical "fixture" lang "extension" plus minus | (lang, (plus, minus)) <- Map.toList totals]
   check ("unexpected ledger classifications: " ++ show actual) (actual == (0, rows))
   mapM_
