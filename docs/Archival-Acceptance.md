@@ -71,8 +71,9 @@ works after remote access is gone. Each source is finished separately.
 3. Export **afterwards** and restore that snapshot into a fresh directory as
    described above. Any earlier snapshot is stale.
 4. Run the check below on the restored file, then on the live ledger. The
-   columns are the status, `1` for finished, commits, last active day, added
-   and deleted lines. Require `complete|1|` and the same row both times. A `0`
+   columns are the status, `1` for finished, commits, latest recorded UTC author
+   date, added and deleted lines. The date can be later than the last active day
+   in a report, because it includes commits without any counted language. Require `complete|1|` and the same row both times. A `0`
    in the second column, or the error `no such table: finished_sources`, means
    the backup was made before the source was finished.
 
@@ -130,7 +131,8 @@ Case | Assertions
 Selection | Default `main`, explicit `master`, `release/stable` beside `release/stable-old`, and names rejected before the ledger opens
 Ordinary clone | Local `main` ahead and behind, stale `origin/HEAD`, tags named `main` and `origin/main`, another or detached checkout, missing tracking ref beside a local branch, remote not named `origin`
 Other layouts | Bare with and without the tracking ref, no remote, unborn branch, and linked worktrees of all three
-Broken selection | Garbage, dangling, cross-namespace, missing-commit and non-commit refs, a ref the user may not read, and corrupt repository settings. None falls back
+Broken selection | Garbage, dangling, cross-namespace, missing-commit and non-commit refs, and corrupt repository settings. None falls back
+Unreadable refs | An unreadable ref or directory, alone or over an older packed value. The scan and preflight both fail, then include the newer commit once access returns
 History | Unmerged, merged, squashed, rewritten and re-selected branches, a ref that moves during the scan, and advances between scans
 Aliases | A divergent or later clone adds nothing and never replaces the first. Lost and damaged commits and blobs are recovered from it
 Isolation | No transport contacted, no mutating Git command, other sources unaffected
@@ -144,7 +146,7 @@ Case | Assertions
 --- | ---
 Final scan | Only the target is read. A commit added after an earlier success is included. First scan, zero eligible commits and a repeated request
 Unknown source | Rejected without creating or migrating a ledger
-Failures | Missing branch, shallow clone, missing blob and commit, undecodable message, rejected commit, rejected mode change, rejected final write and a killed scan. Each stays unfinished with its progress, then matches an uninterrupted reference
+Failures | Missing branch, a newer ref hidden behind an older packed one, shallow clone, missing blob and commit, undecodable message, rejected commit, rejected mode change, rejected final write and a killed scan. Each stays unfinished with its progress, then matches an uninterrupted reference
 Recovery | Restored pre-finish and post-finish snapshots. Only the second has the final state and activity
 Afterwards | Clone gone, no Git call for it, unchanged totals in the JSON report, offline mode changes, one source advancing and one unavailable with exactly one counted incomplete
 State | Omitted sources keep it. Reappearing repositories and changed branches are ignored

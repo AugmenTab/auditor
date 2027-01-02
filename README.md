@@ -340,13 +340,22 @@ replacement refs say.
   if [ -e "$clone/.git" ]; then clone=$clone/.git; fi
   # Print the commit of one exact ref, or nothing if there is no such ref.
   tip() {
-    found=$(git --git-dir="$clone" for-each-ref --format='%(objectname) %(refname)' "$1/$branch" 2>&1) || return
+    found=$(git --git-dir="$clone" for-each-ref --format='%(objectname) %(refname) %(symref)' "$1/$branch" 2>&1) || return
     case $found in *': '*) return 1 ;; esac
-    found=$(printf '%s\n' "$found" | awk -v ref="$1/$branch" '$2 == ref { print $1 }')
-    # A file without a listed commit is a broken ref, not an absent one.
-    file=$(git --git-dir="$clone" rev-parse --git-path "$1/$branch") || return
-    if [ -z "$found" ] && { [ -f "$file" ] || [ -L "$file" ]; }; then return 1; fi
-    printf '%s\n' "$found"
+    # A symbolic ref must stay beside the ref that was asked for.
+    found=$(printf '%s\n' "$found" | awk -v space="$1/" -v ref="$1/$branch" \
+      '$2 == ref { print ($3 == "" || index($3, space) == 1) ? $1 : "elsewhere" }')
+    if [ -n "$found" ]; then
+      # The listing can hide an unreadable ref behind an older packed one.
+      exact=$(git --git-dir="$clone" -c core.warnAmbiguousRefs=false rev-parse --verify "$1/$branch") || return
+      [ "$exact" = "$found" ] || return
+      printf '%s\n' "$found"
+    else
+      # Only a path that does not exist, or a folder, means there is no such ref.
+      file=$(git --git-dir="$clone" rev-parse --git-path "$1/$branch") || return
+      if state=$(LC_ALL=C ls -d "$file" 2>&1); then [ -d "$file" ] && [ ! -L "$file" ]; return; fi
+      case $state in *'No such file'* | *'Not a directory'*) ;; *) return 1 ;; esac
+    fi
   }
   select_tip() {
     remotes=$(git --git-dir="$clone" remote) && bare=$(git --git-dir="$clone" rev-parse --is-bare-repository) || return
@@ -362,6 +371,7 @@ replacement refs say.
       sort | uniq -c | sort -rn
   }
   commit=$(select_tip) && [ -n "$commit" ] &&
+    [ "$(git --git-dir="$clone" cat-file -t "$commit")" = commit ] &&
     listing '%an <%ae>' &&
     listing '%(trailers:key=Co-authored-by,key=Assisted-by,unfold)' ||
     { echo 'FAILED: discard this listing' >&2; exit 1; }
@@ -414,9 +424,12 @@ Auditor resolves that ref once and walks all parents of the resulting commit.
 Commits merged from side branches count. Commits on unmerged branches, tags or a
 detached HEAD do not, and neither do unpushed commits in an ordinary clone. The
 checked-out branch and `origin/HEAD` are ignored. Auditor never fetches, so
-`origin/B` is only as current as your last fetch. A missing branch, a broken ref
-or a remote not named `origin` leaves the source incomplete. Nothing else is
-used in its place.
+`origin/B` is only as current as your last fetch. A missing, broken or unreadable
+ref leaves the source incomplete. Nothing else is used in its place.
+
+Any configured remote counts as a remote in this table, whatever its name, but
+Auditor only looks under `refs/remotes/origin/`. An ordinary clone whose only
+remote has another name is therefore incomplete. A bare one reads `refs/heads/B`.
 
 A second clone never adds its own branches. Every accessible path of the same
 source and Git object format can supply objects missing from the first, even

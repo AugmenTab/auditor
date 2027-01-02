@@ -99,14 +99,19 @@ selectBranch dir branch = do
     required = (>>= maybe (Left MissingBranch) Right)
 
 -- Nothing means the ref is absent. A ref that exists but cannot be used is a
--- failure, so it never falls back to another one.
+-- failure, so it never falls back to another one. When Git cannot read a loose
+-- ref's directory, the listing silently shows an older packed value instead.
+-- The exact lookup fails or differs there. It needs no object, so another clone
+-- may still supply the commit.
 resolveRef :: FilePath -> String -> String -> IO (Either HistoryIssue (Maybe B.ByteString))
 resolveRef dir namespace branch = do
   (clean, bytes) <- git dir ["for-each-ref", "--format=%(objectname)%00%(symref)%00%(refname)", ref]
   -- The pattern also matches refs below this name.
   case [(oid, target) | [oid, target, name] <- map (B.split '\0') (B.lines bytes), name == encode ref] of
     [(oid, target)]
-      | B.null target || B.isPrefixOf (encode namespace) target -> pure (Right (Just oid))
+      | B.null target || B.isPrefixOf (encode namespace) target -> do
+        exact <- git dir ["-c", "core.warnAmbiguousRefs=false", "rev-parse", "--verify", ref]
+        pure (if exact == (True, oid <> "\n") then Right (Just oid) else Left BranchFailure)
     [] | clean -> do
       unreadable <- hidden
       pure (if unreadable then Left BranchFailure else Right Nothing)

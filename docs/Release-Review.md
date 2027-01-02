@@ -199,7 +199,8 @@ nothing.
 Known limits:
 
 - Auditor cannot tell whether the local branch is current. It never fetches.
-- A remote must be named `origin`. A branch whose own name starts with
+- Tracking refs are read only under `refs/remotes/origin/`, so an ordinary clone
+  whose remote has another name is incomplete. A branch whose own name starts with
   `origin/`, `heads/`, `tags/` or `remotes/` cannot be selected.
 - A finished source cannot be reopened.
 - Export needs an SQLite library built with URI filename support, as Debian's is.

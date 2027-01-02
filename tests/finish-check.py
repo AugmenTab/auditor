@@ -8,7 +8,7 @@ from pathlib import Path
 
 import evidence
 from evidence import (absent, assisted, binary, claude, commit, configure, dump, evidence_tables, git, independent, init,
-                      me, modes, other, query, root, run, summary, trailer)
+                      me, modes, other, query, root, run, summary, trailer, unprivileged)
 
 evidence.private[:] = ['developer', 'example.test', 'marker', '/fixture', 'secret']
 confirmed, already = 'Final scan complete. Source finished.', 'Source already finished. Its repository was not read.'
@@ -68,7 +68,7 @@ check, = [b for b in re.findall(r'```sh\n(.*?)```', guide, re.S) if 'finished_so
 
 
 def documented(ledger, source, failure=None):
-    """The one row the user reads: status, finished, commits, last day, lines."""
+    """The one row the user reads: status, finished, commits, latest date, lines."""
     script = check.replace('/path/to/restored/recovered.db', str(root/ledger)).replace('SOURCE_ID', source)
     return run('bash', '-euc', script, failure=failure)
 
@@ -245,6 +245,22 @@ assert statuses('shallow.db') == dict(work='incomplete') and not finished('shall
 git('shallow', 'fetch', '-q', '--unshallow')
 finish('work')
 assert finished('shallow.db') == ['work'] and set(modes('shallow.db')) == {plain, matched}
+
+# Git silently shows an older packed value when it cannot read the newer ref.
+# Finishing there would skip the newer commit for good.
+run('git', 'clone', '-q', str(root/'repair'), 'hidden')
+git('hidden', 'update-ref', 'refs/remotes/origin/main', plain)
+git('hidden', 'pack-refs', '--all')
+git('hidden', 'update-ref', 'refs/remotes/origin/main', matched)
+setup('hidden.db', [('work', ['hidden'], {})])
+folder = root/'hidden/.git/refs/remotes/origin'
+folder.chmod(0)
+listed = run(*unprivileged, 'git', '-C', 'hidden', 'for-each-ref', '--format=%(objectname)', 'refs/remotes/origin/main')
+assert listed == plain
+run(*unprivileged, binary, 'scan', '--finish', 'work', failure='unreadable')
+assert statuses('hidden.db') == dict(work='incomplete') and not finished('hidden.db') and not modes('hidden.db')
+folder.chmod(0o755)
+repaired('hidden.db')
 
 # A write fails for a commit, for its final mode, or for the finished marker.
 for label, table, condition, progress in [

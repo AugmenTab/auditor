@@ -5,7 +5,7 @@ import shutil
 import subprocess
 
 import evidence
-from evidence import binary, commit, configure, git, init, list_addresses, me, other, query, root, run
+from evidence import binary, commit, configure, git, init, list_addresses, me, other, query, root, run, unprivileged
 
 evidence.private[:] = ['developer', 'example.test', 'marker', '/fixture', 'secret']
 tools = root/'tools'
@@ -50,7 +50,7 @@ def recorded(ledger):
     return {token for token, in query(ledger, 'select token from commits')}
 
 
-def expect(paths, tokens, branch=None, failure=None, preflight=True):
+def expect(paths, tokens, branch=None, failure=None):
     """Scan twice into a fresh ledger. Selection must be exact and read-only."""
     ledger = f'selection-{next(ledgers)}.db'
     configure(ledger, [('secret-source', paths, dict(branch=branch) if branch else {})], emails=[me[1]])
@@ -63,12 +63,11 @@ def expect(paths, tokens, branch=None, failure=None, preflight=True):
             assert not any('diff-tree' in call for call in calls), 'unchanged commits must not be read again'
     assert [state(path) for path in paths] == before, 'the scanner changed a repository'
     # The documented preflight reads exactly the same commits, or fails too.
-    if preflight:
-        if failure:
-            list_addresses(paths[0], branch or 'main', failure='FAILED: discard this listing')
-        else:
-            lines = [line.split(None, 1) for line in list_addresses(paths[0], branch or 'main').splitlines()]
-            assert sum(int(n) for n, *name in lines if name == [f'{me[0]} <{me[1]}>']) == len(tokens)
+    if failure:
+        list_addresses(paths[0], branch or 'main', failure='FAILED: discard this listing')
+    else:
+        lines = [line.split(None, 1) for line in list_addresses(paths[0], branch or 'main').splitlines()]
+        assert sum(int(n) for n, *name in lines if name == [f'{me[0]} <{me[1]}>']) == len(tokens)
     return ledger
 
 
@@ -134,6 +133,9 @@ assert recorded(ledger) == {first, second, ahead}
 clone('upstream', 'plain.git', '--bare')
 expect(['plain.git'], [first, second])
 expect(['plain.git'], [first, stable], branch='release/stable')
+shutil.copytree(root/'plain.git', root/'renamed.git')
+git('renamed.git', 'config', '--rename-section', 'remote.origin', 'remote.elsewhere')
+expect(['renamed.git'], [first, second])
 shutil.copytree(root/'plain.git', root/'tracking.git')
 git('tracking.git', 'update-ref', 'refs/remotes/origin/main', unmerged)
 expect(['tracking.git'], [first, unmerged])
@@ -143,24 +145,42 @@ for n, body in enumerate(['not a commit\n', 'ref: refs/remotes/origin/gone\n', '
     repo = f'broken-{n}.git'
     shutil.copytree(root/'tracking.git', root/repo)
     (root/repo/'refs/remotes/origin/main').write_text(body)
-    expect([repo], [], failure=unreadable if n < 3 else 'History incomplete', preflight=n != 2)
-# Git lists a ref that it may not read as absent. Drop root's exemption from
-# file permissions to see it.
-shutil.copytree(root/'tracking.git', root/'denied.git')
-for depth, denied in enumerate(['refs/remotes/origin/main', 'refs/remotes/origin']):
-    for allowed in [True, False]:
-        ledger = f'denied-{depth}-{allowed}.db'
-        configure(ledger, [('secret-source', ['denied.git'], {})], emails=[me[1]])
-        mode = (root/'denied.git'/denied).stat().st_mode
-        if not allowed:
-            (root/'denied.git'/denied).chmod(0)
-        run('setpriv', *[f'--{kind}=-dac_override,-dac_read_search' for kind in ['ambient-caps', 'inh-caps', 'bounding-set']], binary, 'scan', failure=None if allowed else unreadable)
-        (root/'denied.git'/denied).chmod(mode)
-        assert recorded(ledger) == ({first, unmerged} if allowed else set())
+    expect([repo], [], failure=unreadable if n < 3 else 'History incomplete')
+# Git lists a ref that it may not read as absent, or shows the older value that
+# was packed before it. Neither may be used, and access alone repairs both.
+packed = ['ordinary', 'tracking.git']
+for repo in packed:
+    shutil.copytree(root/repo, root/f'packed-{repo}')
+    folder = root/f'packed-{repo}'/('' if repo.endswith('.git') else '.git')
+    git(f'packed-{repo}', 'update-ref', 'refs/remotes/origin/main', first)
+    git(f'packed-{repo}', 'pack-refs', '--all')
+    git(f'packed-{repo}', 'update-ref', 'refs/remotes/origin/main', second)
+    assert f'{first} refs/remotes/origin/main\n' in (folder/'packed-refs').read_text()
+stale = 0
+for repo, tokens in [('tracking.git', {first, unmerged}), *[(f'packed-{repo}', {first, second}) for repo in packed]]:
+    folder = root/repo/('' if repo.endswith('.git') else '.git')
+    for n, (denied, mode) in enumerate([('refs/remotes/origin/main', 0), ('refs/remotes/origin', 0), ('refs/remotes/origin', 0o300),
+                                        ('refs/remotes/origin', 0o400), ('refs/remotes', 0)]):
+        ledger = f'denied-{repo}-{n}.db'
+        configure(ledger, [('secret-source', [repo], {})], emails=[me[1]])
+        allowed = (folder/denied).stat().st_mode
+        (folder/denied).chmod(mode)
+        listed = subprocess.run([*unprivileged, 'git', f'--git-dir={folder}', 'for-each-ref', '--format=%(objectname)', 'refs/remotes/origin/main'],
+                                capture_output=True, text=True)
+        stale += listed.returncode == 0 and listed.stdout == first + '\n' and not listed.stderr
+        run(*unprivileged, binary, 'scan', failure=unreadable)
+        list_addresses(repo, prefix=unprivileged, failure='FAILED: discard this listing')
+        assert not recorded(ledger) and query(ledger, 'select status from sources') == [('incomplete',)]
+        (folder/denied).chmod(allowed)
+        run(*unprivileged, binary, 'scan')
+        list_addresses(repo, prefix=unprivileged)
+        assert recorded(ledger) == tokens
+# The fixture must really reproduce Git's silent older answer.
+assert stale >= 4, stale
 # A ref must name a commit, and remote settings must be readable.
 shutil.copytree(root/'tracking.git', root/'blob.git')
 (root/'blob.git/refs/remotes/origin/main').write_text(git('blob.git', 'rev-parse', 'main:code.py') + '\n')
-expect(['blob.git'], [], failure='History incomplete', preflight=False)
+expect(['blob.git'], [], failure='History incomplete')
 
 # Without a remote, only the local branch counts.
 init('solo')
