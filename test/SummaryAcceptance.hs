@@ -64,6 +64,7 @@ main = do
   let file = "/tmp/PathMarker92.sqlite"
       project = "ProjectMarker91/PathMarker92/PersonalMarker93@example.invalid"
       token = "cafe013579abcdef SourceMarker94 MessageMarker95"
+      otherToken = token ++ " other"
       label = "Zλ雪🚀\"\\\n\t\r\x01"
       day = fromGregorian
       a = day 2021 12 31
@@ -80,11 +81,11 @@ main = do
     let put s t date counts = recordCommit l (Activity s t date Unchecked Nothing "fixture" [Observation (Just lName) x y Extension | (lName, x, y) <- counts])
     put project token a [(label, 5000000000, 1)]
     put project token a [(label, 5000000000, 1)]
-    put "PrivateOther" token a [(label, 3, 2)]
+    put "PrivateOther" otherToken a [(label, 3, 2)]
     put project "delete" b [(label, 0, 7)]
     put project "zero" (day 2010 1 1) [("Zero", 0, 0), (label, 0, 0)]
     setDeclaration l project token Independent
-    setDeclaration l "PrivateOther" token AIAssisted
+    setDeclaration l "PrivateOther" otherToken AIAssisted
     forM_ ([day 2021 6 n | n <- [7 .. 11]] ++ [day 2026 3 n | n <- [1 .. 25]]) $ \date ->
       put project (show date) date [("Rust", 1, 0)]
     setScanStatus l project Incomplete

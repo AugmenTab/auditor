@@ -1,6 +1,6 @@
 # Auditor JSON summary, version 1
 
-The root object covers the full local ledger, including archived activity. All fields below are present. Only `span` and `average` in a metrics object can be `null`. Object member order has no meaning.
+The root object covers the full local ledger, including archived activity. A commit recorded under several sources counts once in every version of the report. One copy supplies its lines, mode, services and provenance: a copy with a nonzero language addition or deletion if there is one, then the source ID that sorts first. Evidence held only by another copy is not reported. All fields below are present. Only `span` and `average` in a metrics object can be `null`. Object member order has no meaning.
 
 | Root field | Type | Meaning |
 | --- | --- | --- |

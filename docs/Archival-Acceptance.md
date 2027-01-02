@@ -185,6 +185,19 @@ Policy | Overrides, ranges, fallback and detector changes while clones are absen
 Durability | Rejected credit, killed scan, undecodable message, repeat scans, clone aliases and snapshot-only recovery
 Compatibility | Schema 1 to 4 ledgers export version 3 in place, then migrate with no invented service. Every contradictory marker is rejected
 
+## Shared commit checks
+
+Run `bash tests/verify.sh shared` for the following cases.
+
+Case | Assertions
+--- | ---
+Fork | A source and a fork with one more commit give the same report as the fork alone, in every version and in either order
+Records | The ledger keeps both copies, repeats unchanged and gives the same report from a restored snapshot
+Conflicting modes | The source ID that sorts first decides the mode. Churn never changes
+Mixed evidence | A copy with language activity is used over an unresolved one from an older rule set, whichever ID sorts first. Lines, modes, services and provenance match the newer copy alone, also after a restore
+Different services | When both copies are assisted, only the chosen copy's service appears
+New IDs | A rewritten copy of a commit counts again
+
 ## Remediation checks
 
 Run `bash tests/verify.sh remediation export` to exercise the following cases.
