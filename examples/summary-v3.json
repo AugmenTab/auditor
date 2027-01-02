@@ -7,7 +7,7 @@
     "average": "Active days divided by inclusive calendar years, including zero years and counting partial years once."
   },
   "classification": {
-    "ruleVersion": "auditor-3/ebda35ed17a8c60935e25f0a9845507b1417e479",
+    "ruleVersion": "auditor-4/ebda35ed17a8c60935e25f0a9845507b1417e479",
     "catalogRevision": "ebda35ed17a8c60935e25f0a9845507b1417e479"
   },
   "coverage": {
@@ -18,14 +18,14 @@
     "unknownCommits": 0,
     "history": [
       {
-        "ruleVersion": "auditor-3/ebda35ed17a8c60935e25f0a9845507b1417e479",
+        "ruleVersion": "auditor-4/ebda35ed17a8c60935e25f0a9845507b1417e479",
         "language": "Haskell",
         "method": "extension",
         "additions": 2,
         "deletions": 0
       },
       {
-        "ruleVersion": "auditor-3/ebda35ed17a8c60935e25f0a9845507b1417e479",
+        "ruleVersion": "auditor-4/ebda35ed17a8c60935e25f0a9845507b1417e479",
         "language": "Python",
         "method": "extension",
         "additions": 5,

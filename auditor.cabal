@@ -10,7 +10,7 @@ common defaults
   ghc-options: -Wall
   extra-libraries: sqlite3
   hs-source-dirs: src
-  other-modules: Auditor, Auditor.Assistance, Auditor.Config, Auditor.Changes, Auditor.Language, Auditor.Linguist.Catalog, Auditor.Git, Auditor.History, Auditor.Scan, Auditor.Ledger, Auditor.Ledger.Schema, Auditor.Metrics, Auditor.Summary
+  other-modules: Auditor, Auditor.Assistance, Auditor.Config, Auditor.Changes, Auditor.Language, Auditor.Linguist.Catalog, Auditor.Linguist.Heuristics, Auditor.Git, Auditor.History, Auditor.Scan, Auditor.Ledger, Auditor.Ledger.Schema, Auditor.Metrics, Auditor.Summary
   build-depends: beam-core, beam-sqlite, sqlite-simple, direct-sqlite, json-fleece-core,
                  json-fleece-aeson, bytestring, aeson, directory, filepath, time, containers, text, process, unix
 
