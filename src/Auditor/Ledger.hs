@@ -20,6 +20,8 @@ module Auditor.Ledger
     declarations,
     setScanStatus,
     scanStatuses,
+    finishSource,
+    finishedSources,
   )
 where
 
@@ -270,6 +272,18 @@ setScanStatus (Ledger conn) source status =
         (insertValues [Source (pack source) (Just (case status of Complete -> "complete"; Incomplete -> "incomplete"))])
         (conflictingFields sourceId)
         (onConflictUpdateInstead sourceStatus)
+
+-- The final success and the finished marker persist together or not at all.
+finishSource :: Ledger -> String -> IO ()
+finishSource ledger@(Ledger conn) source = atomic ledger $ do
+  setScanStatus ledger source Complete
+  runBeamSqlite conn $
+    runInsert $ insert (dbFinishedSources schema) (insertValues [Finished (pack source)])
+
+finishedSources :: Ledger -> IO (Set.Set String)
+finishedSources (Ledger conn) = runBeamSqlite conn $ do
+  rows <- runSelectReturningList $ select $ all_ (dbFinishedSources schema)
+  pure (Set.fromList [unpack source | Finished source <- rows])
 
 scanStatuses :: Ledger -> IO [(String, Status)]
 scanStatuses (Ledger conn) = runBeamSqlite conn $ do

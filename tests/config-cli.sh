@@ -77,7 +77,11 @@ cp reference ledger.db
 prefix='{"ledger":"ledger.db","names":["Private Person"],"sources":[{"id":"one","paths":["clone"]'
 bad 'duplicate|source|id' "$prefix"'},{"id":"one","paths":["elsewhere"]}]}'
 bad 'path|ambiguous|source|clone' "$prefix"'},{"id":"two","paths":["./clone"]}]}'
-bad 'coauthors|boolean|bool' "$prefix"'}],"coAuthors":"yes"}'
+for value in null 1 '["main"]' '""' '" "' '"-main"' '"--all"' '"refs/heads/main"' '"origin/main"' '"HEAD"' '"@{-1}"' \
+  '"main~1"' '"a..b"' '"secret:file"' '"secret*"' '"secret.lock"' '"$(touch /tmp/cli/git-called)"'; do
+  bad 'branch' "$prefix"',"branch":'"$value"'}]}'
+done
+bad 'coauthors|boolean|bo' "$prefix"'}],"coAuthors":"yes"}'
 bad 'exclusion' "$prefix"'}],"exclusions":[""]}'
 bad 'language|path' "$prefix"'}],"languages":[{"path":"x.m","language":" "}]}'
 bad 'language|conflict' "$prefix"'}],"languages":[{"path":"x.m","language":"Mercury"},{"path":"x.m","language":"Objective-C"}]}'
@@ -93,13 +97,21 @@ test ! -e git-called
 # Valid scans now create the ledger and inspect local history.
 export PATH="$original_path"
 rm ledger.db
-git init -q clone
+seed() {
+  git init -q -b main "$1"
+  git -C "$1" -c user.name=Other -c user.email=other@example.test commit -q --allow-empty -m other
+}
+seed clone
+if "$bin" scan --finish secret >out 2>err; then echo 'accepted unknown source' >&2; exit 1; fi
+grep -q 'Unknown source ID' err
+if grep -q secret err; then exit 1; fi
+test ! -e ledger.db
 (cd other && "$bin" scan --config ../auditor.json)
 test -s ledger.db && test ! -e other/ledger.db || exit 1
 "$bin" scan
 mkdir -p sample/data sample/repos
 cp /work/examples/auditor.json sample/
-git init -q sample/repos/main
-git init -q sample/repos/copy
+seed sample/repos/main
+seed sample/repos/copy
 "$bin" scan --config sample/auditor.json
 test -s sample/data/ledger.sqlite

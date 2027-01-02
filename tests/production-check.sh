@@ -134,6 +134,9 @@ dump > actual
 diff -u first actual
 g update-ref refs/remotes/origin/old "$old"
 scan ok
+test ! -s diffs
+g merge -q --no-ff -m PRIVATE-message refs/remotes/origin/old
+scan ok
 grep -F "$old" diffs
 if grep -Eq "$root|$ambiguous|$edit" diffs; then exit 1; fi
 { echo '2001-02-03|Haskell|1|0'; cat expected; } > allcounts
@@ -174,7 +177,8 @@ test ! -s diffs
 compare
 config aborted.db
 mkdir empty
-git init -q empty
+git init -q -b main empty
+git -C empty -c user.name=Other -c user.email=other@example.org commit -q --allow-empty -m other
 config aborted.db '"empty"'
 scan ok
 query "CREATE TRIGGER abort_language BEFORE INSERT ON language_counts WHEN NEW.token='$edit' AND NEW.language='Objective-C' BEGIN SELECT RAISE(ABORT,'PRIVATE-write'); END;"

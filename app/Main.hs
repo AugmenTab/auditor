@@ -3,7 +3,7 @@ module Main (main) where
 import qualified Auditor as CLI
 import Auditor.Config (Config, ledgerPath, loadConfig)
 import Auditor.Ledger (Operation (Export), backup, withLedger)
-import Auditor.Scan (scan)
+import Auditor.Scan (finish, scan)
 import Auditor.Summary (summaryJSON)
 import Control.Exception (IOException, bracketOnError, catch, finally)
 import qualified Data.ByteString.Lazy as Bytes
@@ -18,8 +18,8 @@ main = do
   (cmd, file) <- execParser CLI.options
   config <- loadConfig file >>= either die pure
   case cmd of
-    CLI.Scan -> do
-      (code, report) <- scan config
+    CLI.Scan target -> do
+      (code, report) <- maybe (scan config) (finish config) target
       if code == 0 then putStrLn report else die report
     CLI.Export version -> exportLedger version config >>= either die pure
 

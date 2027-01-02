@@ -10,6 +10,7 @@ module Auditor.Config
     loadConfig,
     ledgerPath,
     sourcePaths,
+    selectedBranch,
     authorNames,
     authorEmails,
     coAuthors,
@@ -29,8 +30,8 @@ import Control.Monad (foldM_, unless, when)
 import Data.Aeson (FromJSON, Key, Object, Value, decodeStrict', withObject, (.!=), (.:), (.:!))
 import Data.Aeson.Types (Parser, parseEither)
 import qualified Data.ByteString as BS
-import Data.Char (isAlphaNum, isAscii, isControl, isDigit, isSpace, toLower)
-import Data.List (find, foldl', isPrefixOf, tails)
+import Data.Char (isAlphaNum, isAscii, isControl, isDigit, isHexDigit, isSpace, toLower)
+import Data.List (find, foldl', isInfixOf, isPrefixOf, isSuffixOf, nub, tails)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Time (Day, defaultTimeLocale, parseTimeM)
@@ -54,6 +55,7 @@ data Range = Range {starts :: Day, ends :: Day, declaredMode :: Mode}
 data Source = Source
   { sourceKey :: String,
     clonePaths :: [FilePath],
+    sourceBranch :: String,
     defaultMode :: Maybe Mode,
     modeRanges :: [Range]
   }
@@ -73,6 +75,13 @@ data Config = Config
 
 sourcePaths :: Config -> [(String, [FilePath])]
 sourcePaths c = [(sourceKey s, clonePaths s) | s <- sources c]
+
+-- The single branch whose history a source counts.
+selectedBranch :: Config -> String -> String
+selectedBranch c key = maybe defaultBranch sourceBranch (find ((== key) . sourceKey) (sources c))
+
+defaultBranch :: String
+defaultBranch = "main"
 
 excluded :: Config -> FilePath -> Bool
 excluded c = any (`elem` exclusions c) . splitDirectories
@@ -209,6 +218,22 @@ local path =
   ':' `notElem` takeWhile (/= '/') path
     && not ("//" `isPrefixOf` path || "\\\\" `isPrefixOf` path)
 
+-- A literal short branch name under Git's own naming rules. Anything Git could
+-- read as another ref, an option or a revision is rejected.
+validBranch :: String -> Bool
+validBranch name =
+  all part (splitOn '/' name)
+    && not (any (`isPrefixOf` name) ("-" : map (++ "/") ["refs", "heads", "tags", "remotes", "origin"]))
+    && not (any (`isInfixOf` name) ["..", "@{"])
+    && not (any (\c -> isSpace c || isControl c || c `elem` ("~^:?*[\\" :: String)) name)
+    && not ("." `isSuffixOf` name || name `elem` ["@", "HEAD"] || "_HEAD" `isSuffixOf` name)
+    && not (length name `elem` [40, 64] && all isHexDigit name)
+  where
+    part s = not (null s || "." `isPrefixOf` s || ".lock" `isSuffixOf` s)
+    splitOn c s = case break (== c) s of
+      (first, _ : rest) -> first : splitOn c rest
+      (first, []) -> [first]
+
 defaultExclusions :: [String]
 defaultExclusions =
   [ "generated",
@@ -243,15 +268,17 @@ parseSource :: FilePath -> Value -> Parser Source
 parseSource base = withObject "source" $ \obj -> do
   key <- obj .: "id"
   unless (nonblank key) (fail "blank source id")
-  paths <- obj .: "paths" >>= mapM (localPath base "source paths")
+  paths <- nub <$> (obj .: "paths" >>= mapM (localPath base "source paths"))
   when (null paths) (fail "source paths must be nonempty")
+  branch <- setting obj "branch" defaultBranch
+  unless (validBranch branch) (fail "invalid source branch (use a short name such as main or release/stable)")
   fallback <- obj .:! "default" >>= traverse parseMode
   ranges <- setting obj "ranges" [] >>= mapM parseRange
   let conflict (Range a b x) (Range c d y) = x /= y && a <= d && c <= b
   when
     (or [any (conflict r) rest | r : rest <- tails ranges])
     (fail "conflicting overlapping source ranges")
-  pure (Source key paths fallback ranges)
+  pure (Source key paths branch fallback ranges)
 
 parseService :: Value -> Parser Service
 parseService = withObject "AI service" $ \obj -> do

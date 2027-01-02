@@ -21,7 +21,7 @@ operating systems are unverified. The tests use synthetic histories only.
 
 | Requirement | Implementation review | Evidence and limitations |
 | --- | --- | --- |
-| 6.1 Local history | `src/Auditor/Git.hs` restricts transports, hooks and inherited settings. `src/Auditor/History.hs` selects local and remote-tracking branches and matches structured identities. `src/Auditor/Changes.hs` uses NUL-delimited Git statistics and rename detection. | Production scenarios 1, 4 and 8 exercise aliases, odd paths, dirty checkout and incomplete sources. Upstream state and merge-only edits can be missing. |
+| 6.1 Local history | `src/Auditor/Git.hs` restricts transports, hooks and inherited settings. `src/Auditor/History.hs` resolves one branch in the first path and matches structured identities. `src/Auditor/Changes.hs` uses NUL-delimited Git statistics and rename detection. | Production scenarios 1, 4 and 8 exercise aliases, odd paths, dirty checkout and incomplete sources. Upstream state and merge-only edits can be missing. |
 | 6.2 Durability | `src/Auditor/Scan.hs` skips completed source/token pairs and records results per commit. `src/Auditor/Ledger.hs` uses SQLite locks and savepoints with versioned schema and keys in `src/Auditor/Ledger/Schema.hs`. | Scenarios 2–4, 7 and 14 cover interruption, contention, rollback, old dates and repaired objects. New IDs can repeat equivalent edits. |
 | 6.3 Classification | `src/Auditor/Language.hs` applies exclusions and overrides per historical side, then intersects bundled catalog, interpreter, modeline and syntax hints. | Scenarios 8, 11 and 14 separate valid uncertainty from missing content. Heuristics can miss syntax. Completed entries retain earlier classifications. |
 | 6.4 Declarations | `src/Auditor/Config.hs` validates modes and ranges. The scan applies declarations to retained UTC dates separately from counts. | Scenarios 5 and 13 verify inclusive overrides and offline corrections. Modes are self-reported and may be unassigned. |
@@ -165,6 +165,48 @@ Known limits:
 
 Independent review is outstanding. No real repository, address or message was
 used.
+
+## Selected branch and finished sources
+
+This change adds the per-source `branch`, `auditor scan --finish` and ledger
+schema 5. `src/Auditor/Config.hs` validates the branch name before the ledger
+opens. `src/Auditor/History.hs` resolves one ref in the first path and walks the
+resulting commit, with the other paths' object stores as alternates through
+`src/Auditor/Git.hs`. `src/Auditor/Scan.hs` skips finished sources before any Git
+call. `src/Auditor/Ledger.hs` writes the last success and the finished marker in
+one savepoint. All three summary versions keep their contracts.
+
+Behavior changes to check when upgrading:
+
+- Scans count one branch instead of all of them. Recorded commits stay, so an
+  older ledger keeps its wider scope. Use a fresh ledger for a selected-branch
+  baseline.
+- A source whose repository has no such branch is now incomplete. That includes
+  an empty repository and one that uses `master` without saying so.
+- The order of `paths` matters, and only the first path's refs are read.
+- Migration from schemas 1 to 4 keeps every record and leaves every source active.
+  Older binaries cannot read schema 5.
+
+On 1 January 2027, all 19 verification groups, including the new `selection` and
+`finish` groups, passed on Linux x86_64 with networking disabled and Git 2.30.2.
+As before, the run used a temporary Dockerfile with only the digest changed, to
+the amd64 image of the same `haskell:9.6.7` index, because the pinned arm64 image
+cannot run on that host. `bash tests/verify.sh` itself was not completed, and this
+change is unverified on Linux aarch64. The `selection`, `finish` and `services`
+fixtures also passed on Git 2.56.1. Ormolu 0.3.1.0 and HLint 3.2.8 reported
+nothing.
+
+Known limits:
+
+- Auditor cannot tell whether the local branch is current. It never fetches.
+- A remote must be named `origin`. A branch whose own name starts with
+  `origin/`, `heads/`, `tags/` or `remotes/` cannot be selected.
+- A finished source cannot be reopened.
+- Export needs an SQLite library built with URI filename support, as Debian's is.
+  Without it, every export fails cleanly. This predates the change.
+- Object recovery from other paths needs the same Git object format.
+
+Independent review is outstanding. No real repository was scanned.
 
 ## Scan and export measurements
 

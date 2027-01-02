@@ -115,5 +115,6 @@ def absent(ledger, token):
 listing, = [b for b in re.findall(r'```bash\n(.*?)```', Path('/work/README.md').read_text(), re.S) if 'trailers:key' in b]
 
 
-def list_addresses(repo, **options):
-    return run('bash', '-c', listing.replace('/path/to/clone', f'/fixture/{repo}'), **options)
+def list_addresses(repo, branch='main', **options):
+    script = listing.replace('/path/to/clone', f'/fixture/{repo}').replace('branch=main', f'branch={branch}')
+    return run('bash', '-c', script, **options)

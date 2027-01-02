@@ -3,7 +3,7 @@
 module Auditor.History (enumerateHistory, Pending (..), sourceCoverage, HistoryIssue (..)) where
 
 import Auditor.Config
-import Auditor.Git (git, gitDirectory)
+import Auditor.Git (Store (..), checked, git, gitDirectory, openStore, runGit, sharing)
 import Auditor.Ledger (Ledger, completedTokens)
 import Control.Monad (forM)
 import qualified Data.ByteString.Char8 as B
@@ -11,74 +11,152 @@ import Data.Char (isAlphaNum, isAscii, isSpace)
 import Data.Either (fromRight)
 import Data.Foldable (toList)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (catMaybes, mapMaybe)
 import qualified Data.Set as Set
 import qualified Data.Text as T
-import Data.Text.Encoding (decodeUtf8')
+import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Data.Time (Day, utctDay)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
+import Foreign.C.Error (Errno (..), eNOENT, eNOTDIR)
+import GHC.Foreign (peekCString)
+import GHC.IO.Encoding (getFileSystemEncoding)
+import GHC.IO.Exception (ioe_errno)
 import System.IO.Error (tryIOError)
+import System.Posix.Files (getSymbolicLinkStatus, isDirectory)
 import Text.Read (readMaybe)
 
-data HistoryIssue = MissingSource | Shallow | HistoryFailure deriving (Eq)
+data HistoryIssue = MissingSource | Shallow | MissingBranch | BranchFailure | HistoryFailure deriving (Eq)
 
 type Entries = Map.Map String (Day, AgentCheck)
-
-type History = (Entries, [HistoryIssue])
 
 enumerateHistory :: Config -> Ledger -> IO ([(String, String, Day)], [String])
 enumerateHistory config ledger = do
   results <- forM (sourcePaths config) $ \(source, paths) -> do
     (pending, issues) <- sourceCoverage True config ledger source paths
-    pure ([(source, token, day) | Pending token day _ _ <- pending], [source | not (null issues)])
+    pure ([(source, token, day) | Pending token day _ <- pending], [source | not (null issues)])
   pure (concatMap fst results, concatMap snd results)
 
 data Pending = Pending
   { pendingToken :: String,
     pendingDay :: Day,
-    pendingAgent :: AgentCheck,
-    candidatePaths :: [FilePath]
+    pendingAgent :: AgentCheck
   }
 
+-- The first path alone selects the history. The others only supply objects,
+-- but each must still be available and complete.
 sourceCoverage :: Bool -> Config -> Ledger -> String -> [FilePath] -> IO ([Pending], [HistoryIssue])
 sourceCoverage includeMerges config ledger source paths = do
   done <- completedTokens ledger source
-  histories <- forM paths $ \path -> do
-    (entries, bad) <- repository includeMerges config done path
-    pure (Map.mapWithKey (\token (day, agent) -> Pending token day agent [path]) entries, bad)
-  -- A token addresses the full commit, so aliases agree on everything but paths.
-  let combine x y = x {candidatePaths = candidatePaths x ++ candidatePaths y}
-  pure (Map.elems (Map.unionsWith combine (map fst histories)), concatMap snd histories)
+  issues <- mapM available paths
+  (entries, failures) <- case zip paths issues of
+    (primary, found) : _
+      | MissingSource `notElem` found ->
+        fromRight (Map.empty, [HistoryFailure]) <$> tryIOError (repository done primary)
+    _ -> pure (Map.empty, [])
+  pure ([Pending token day agent | (token, (day, agent)) <- Map.toList entries], concat issues ++ failures)
+  where
+    repository done primary = do
+      dir <- gitDirectory primary
+      selection <- selectBranch dir (selectedBranch config source)
+      case selection of
+        Left issue -> pure (Map.empty, [issue])
+        Right tip -> do
+          stores <- catMaybes <$> mapM (fmap (either (const Nothing) Just) . tryIOError . openStore) paths
+          (complete, bytes) <- walk includeMerges config dir tip [store | store <- stores, clone store == primary] stores
+          let (entries, malformed) = records config done (not complete) bytes
+          pure (entries, [HistoryFailure | malformed])
 
-repository :: Bool -> Config -> Set.Set String -> FilePath -> IO History
-repository includeMerges config done path = do
-  result <- tryIOError $ do
+available :: FilePath -> IO [HistoryIssue]
+available path = fmap (fromRight [MissingSource]) $
+  tryIOError $ do
     -- An explicit git directory also supports bare repositories and gitfiles,
     -- without searching an unavailable path's parents for a different repo.
     dir <- gitDirectory path
-    let run = git dir
-    (ok, shallow) <- run ["rev-parse", "--is-shallow-repository"]
-    let inspect = coAuthors config || detectsAgents config
-        format = "%H%x00%at%x00%an%x00%ae%x00" ++ if inspect then "%B" else ""
-    (clean, bytes) <-
-      run $
-        ["log"] ++ ["--no-merges" | not includeMerges]
-          ++ [ "--branches",
-               "--remotes",
-               "--no-show-signature",
-               "--no-notes",
-               "--no-patch",
-               "--encoding=UTF-8",
-               "-z",
-               "--format=" ++ format
-             ]
-    let (entries, malformed) = records config done (not clean) bytes
-    pure
-      ( entries,
-        [MissingSource | not ok] ++ [Shallow | shallow == "true\n"]
-          ++ [HistoryFailure | ok && (malformed || shallow `notElem` ["false\n", "true\n"])]
-      )
-  pure (fromRight (Map.empty, [MissingSource]) result)
+    (ok, shallow) <- git dir ["rev-parse", "--is-shallow-repository"]
+    pure $ case shallow of
+      _ | not ok -> [MissingSource]
+      "false\n" -> []
+      "true\n" -> [Shallow]
+      _ -> [HistoryFailure]
+
+-- Resolve the one ref that holds the configured branch to a commit ID. Only
+-- a bare clone with a remote may use its local branch, where a plain bare
+-- clone keeps the remote's branches. A worktree's may hold unpushed commits.
+selectBranch :: FilePath -> String -> IO (Either HistoryIssue B.ByteString)
+selectBranch dir branch = do
+  remotes <- git dir ["remote"]
+  bare <- git dir ["rev-parse", "--is-bare-repository"]
+  case (remotes, bare) of
+    ((True, ""), (True, _)) -> required <$> local
+    ((True, _), (True, "false\n")) -> required <$> tracking
+    ((True, _), (True, "true\n")) -> do
+      found <- tracking
+      if found == Right Nothing then required <$> local else pure (required found)
+    _ -> pure (Left BranchFailure)
+  where
+    local = resolveRef dir "refs/heads/" branch
+    tracking = resolveRef dir "refs/remotes/origin/" branch
+    required = (>>= maybe (Left MissingBranch) Right)
+
+-- Nothing means the ref is absent. A ref that exists but cannot be used is a
+-- failure, so it never falls back to another one.
+resolveRef :: FilePath -> String -> String -> IO (Either HistoryIssue (Maybe B.ByteString))
+resolveRef dir namespace branch = do
+  (clean, bytes) <- git dir ["for-each-ref", "--format=%(objectname)%00%(symref)%00%(refname)", ref]
+  -- The pattern also matches refs below this name.
+  case [(oid, target) | [oid, target, name] <- map (B.split '\0') (B.lines bytes), name == encode ref] of
+    [(oid, target)]
+      | B.null target || B.isPrefixOf (encode namespace) target -> pure (Right (Just oid))
+    [] | clean -> do
+      unreadable <- hidden
+      pure (if unreadable then Left BranchFailure else Right Nothing)
+    _ -> pure (Left BranchFailure)
+  where
+    ref = namespace ++ branch
+    encode = encodeUtf8 . T.pack
+    -- Git lists an unreadable loose ref or directory as if it were absent.
+    hidden = do
+      location <- checked (git dir ["rev-parse", "--git-path", ref])
+      encoding <- getFileSystemEncoding
+      path <- B.useAsCString (B.takeWhile (/= '\n') location) (peekCString encoding)
+      status <- tryIOError (getSymbolicLinkStatus path)
+      pure $ case status of
+        Right found -> not (isDirectory found)
+        Left err -> (Errno <$> ioe_errno err) `notElem` [Just eNOENT, Just eNOTDIR]
+
+-- Walk from a fixed commit, so a ref that moves meanwhile changes nothing. The
+-- refs and shallow boundary always come from the first clone. Start with its
+-- objects, then retry from each other store in case one of them is damaged.
+walk :: Bool -> Config -> FilePath -> B.ByteString -> [Store] -> [Store] -> IO (Bool, B.ByteString)
+walk includeMerges config dir tip primary stores = attempt (primary ++ [s | s <- stores, clone s `notElem` map clone primary])
+  where
+    attempt [] = pure (False, "")
+    attempt (current : rest) = do
+      result <- list (sharing current stores)
+      if fst result || null rest
+        then pure result
+        else do
+          other <- attempt rest
+          pure (if fst other then other else result)
+    list environment = do
+      let run args = runGit environment (("--git-dir=" ++ dir) : args)
+      kind <- run ["cat-file", "-t", B.unpack tip]
+      if kind /= (True, "commit\n")
+        then pure (False, "")
+        else
+          run $
+            ["log"] ++ ["--no-merges" | not includeMerges]
+              ++ [ "--no-show-signature",
+                   "--no-notes",
+                   "--no-patch",
+                   "--encoding=UTF-8",
+                   "-z",
+                   "--format=" ++ fields,
+                   B.unpack tip,
+                   "--"
+                 ]
+    inspect = coAuthors config || detectsAgents config
+    fields = "%H%x00%at%x00%an%x00%ae%x00" ++ if inspect then "%B" else ""
 
 -- Each tformat record ends in NUL (-z), including the final record. Only
 -- decode fields needed for attribution, after separating the raw bytes.
