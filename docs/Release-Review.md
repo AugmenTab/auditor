@@ -228,8 +228,9 @@ first. Recorded commits keep their earlier classification.
 
 Known limits:
 
-- Some patterns are simplified. SQL dialect markers are matched as plain
-  phrases, so one inside a comment or string counts, as it does in Linguist.
+- As in Linguist, a marker inside a comment or string counts.
+- Only languages that the catalog lists for an extension are considered, so a
+  hosts list named `.txt` is Text here and Hosts File in Linguist.
 - Shared extensions without a rule here, such as `.cls`, stay unresolved.
 
 ## Scan and export measurements

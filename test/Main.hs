@@ -151,18 +151,29 @@ smoke = do
   language "generic is not a tag" "a.ts" "f<TSomething>()\n" (Just "TypeScript") Extension
   language "Markdown mentioning a definition" "a.md" "Text\n(define_insn\n" (Just "Markdown") Extension
   language "unversioned API key" "a.json" "{\"openapi\": true}\n" (Just "JSON") Extension
+  language "unquoted API version" "a.json" "{\"openapi\": 300}\n" (Just "JSON") Extension
+  language "unfinished API version" "a.json" "{\"openapi\":\"3.0-preview\"}\n" (Just "JSON") Extension
+  language "unquoted Swagger version" "a.json" "{\"swagger\": 200}\n" (Just "JSON") Extension
+  language "unfinished Swagger version" "a.json" "{\"swagger\":\"2.0-preview\"}\n" (Just "JSON") Extension
+  language "joined XML declaration" "a.tsx" "<?xmlversion=\"1.0\"?>\n" (Just "TSX") Extension
+  language "bracketed settings" "a.txt" "[adblocker settings]\n" (Just "Text") Extension
+  language "unfinished filter header" "a.txt" "[uBlock\n" (Just "Text") Extension
   language "other custom element" "a.html" "<emu-player>\n" (Just "HTML") Extension
   language "MiniYAML with a document marker" "a.yaml" "---\n\tkey: 1\n" (Just "YAML") Extension
   content "a.ts" "<?xml version=\"1.0\"?>\n<TS version=\"2.1\">\n" "XML"
   content "a.tsx" "  <?XML version=\"1.0\"?>\n" "XML"
+  content "a.tsx" "<?xml  version=\"1.0\"?><tileset/>\n" "XML"
+  content "a.tsx" "<?xml\t\nversion=\"1.0\"?><tileset/>\n" "XML"
   content "a.html" "<emu-clause id=\"x\">\n" "Ecmarkup"
   content "a.json" "{\"swagger\": \"2.0\"}\n" "OASv2-json"
-  content "a.json" "{\"openapi\":\"3.1.0\"}\n" "OASv3-json"
+  content "a.json" "{\"openapi\":\"3.0.1\"}\n" "OASv3-json"
   content "a.yml" "swagger: '2.0'\n" "OASv2-yaml"
   content "a.yaml" "openapi: 3.0.1\n" "OASv3-yaml"
   content "a.yaml" "Root:\n\tChild: 1\n" "MiniYAML"
   content "a.md" ";; comment\n(define_insn \"x\")\n" "GCC Machine Description"
   content "a.txt" "[Adblock Plus 2.0]\n" "Adblock Filter List"
+  content "a.txt" "[uBlock Origin 1.50; AdGuard]\n" "Adblock Filter List"
+  content "a.sql" "DO\n$$ BEGIN END $$\n" "PLpgSQL"
   content "a.h" "#import <Foundation/Foundation.h>\n" "Objective-C"
   content "a.h" "namespace a {\n}\n" "C++"
   content "a.h" "# include <vector>\n" "C++"
