@@ -466,8 +466,11 @@ unfinished reachable commits. Scans and exports require exclusive ledger access.
 
 Forks and projects built on each other can contain the same commits. The ledger
 records a shared commit under every source, so each source stays complete.
-Reports count it once. If its sources declare different modes, the source whose
-ID sorts first decides. Queries on the ledger itself still see every copy.
+Reports count it once, from a single copy. A copy with recorded language activity
+is preferred over one without, such as an older scan that could not recognize the
+language. Among the rest, the source whose ID sorts first is used. That copy alone
+supplies the lines, mode, AI services and classification history, even if another
+copy holds different evidence. Queries on the ledger itself still see every copy.
 Rebases, squashes and copied files create new commit IDs and count again. There is
 no patch equivalence check. Matching a co-author credits the whole observed
 commit as shared activity without fractional splits or claims of exclusivity.

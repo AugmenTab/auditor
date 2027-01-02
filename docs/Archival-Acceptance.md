@@ -193,7 +193,9 @@ Case | Assertions
 --- | ---
 Fork | A source and a fork with one more commit give the same report as the fork alone, in every version and in either order
 Records | The ledger keeps both copies, repeats unchanged and gives the same report from a restored snapshot
-Conflicting modes | The source ID that sorts first decides the mode and services. Churn never changes
+Conflicting modes | The source ID that sorts first decides the mode. Churn never changes
+Mixed evidence | A copy with language activity is used over an unresolved one from an older rule set, whichever ID sorts first. Lines, modes, services and provenance match the newer copy alone, also after a restore
+Different services | When both copies are assisted, only the chosen copy's service appears
 New IDs | A rewritten copy of a commit counts again
 
 ## Remediation checks

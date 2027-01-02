@@ -147,10 +147,16 @@ completedTokens (Ledger conn) source = runBeamSqlite conn $ do
   pure (Set.fromList (map unpack tokens))
 
 -- Forks and projects built on each other share commits under the same ID. The
--- ledger keeps every copy, and reports read one: the first source ID in
--- SQLite's text order. Its mode and evidence speak for the commit.
+-- ledger keeps every copy, and reports read one. Copies recorded at different
+-- times can hold different evidence, so one with language activity comes first,
+-- then the first source ID in SQLite's text order. The chosen copy alone
+-- supplies the churn, mode, services and provenance.
 counted :: SQL.Query
-counted = "WITH counted AS (SELECT min(source) AS source, token, min(day) AS day FROM commits GROUP BY token) "
+counted =
+  "WITH counted AS (SELECT source, token, day FROM (\
+  \SELECT source, token, day, row_number() OVER (PARTITION BY token ORDER BY EXISTS (\
+  \SELECT 1 FROM language_counts l WHERE l.source = commits.source AND l.token = commits.token \
+  \AND (additions>0 OR deletions>0)) DESC, source) AS choice FROM commits) WHERE choice = 1) "
 
 -- SQLite groups before returning rows. Neither commit IDs nor dormant
 -- evidence need to enter the report, and mode overlaps remain distinct.

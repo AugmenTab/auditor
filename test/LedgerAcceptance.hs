@@ -67,7 +67,7 @@ emptyActivity = Activity "sourceA" c (fromGregorian 2020 1 1) Unchecked Nothing 
 verify :: Ledger -> [Activity] -> IO ()
 verify db expected = do
   actual <- classificationHistory db
-  -- Reports read one copy of a shared commit, from the source that sorts first.
+  -- Reports read one copy of a shared commit, here from the source that sorts first.
   let copies = Map.fromListWith min [(activityToken activity, activitySource activity) | activity <- expected]
       reported = [activity | activity <- expected, Map.lookup (activityToken activity) copies == Just (activitySource activity)]
       totals =
