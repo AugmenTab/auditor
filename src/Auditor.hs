@@ -4,18 +4,25 @@ import Options.Applicative
 
 data SummaryVersion = V1 | V2 | V3 deriving (Eq, Show)
 
-data Command = Scan | Export SummaryVersion deriving (Eq, Show)
+-- A scan covers every active source, or finishes one.
+data Command = Scan (Maybe String) | Export SummaryVersion deriving (Eq, Show)
 
 options :: ParserInfo (Command, FilePath)
 options = info (commands <**> helper) (fullDesc <> progDesc "Local programming language activity ledger")
   where
     commands =
       hsubparser
-        ( subcommand "scan" (pure Scan) "Scan local Git branches and remote-tracking refs offline into SQLite. Skip merge diffs and retry unfinished commits."
+        ( subcommand "scan" (Scan <$> final) "Scan one selected local branch per source offline into SQLite. Skip merge diffs, finished sources and recorded commits."
             <> subcommand "export" (Export <$> version) "Export a private SQLite snapshot and sanitized JSON language summary offline"
         )
     subcommand name cmd description =
       command name (info ((,) <$> cmd <*> configFile <**> helper) (progDesc description))
+    final =
+      optional $
+        strOption
+          ( long "finish" <> metavar "SOURCE_ID"
+              <> help "Scan only this source, one last time. If that succeeds, later scans keep its records and never read its repository"
+          )
     version =
       option
         (eitherReader parseVersion)

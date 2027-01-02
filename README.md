@@ -26,7 +26,7 @@ working directory. Keep the live ledger separate from these destinations.
   classification versions and coverage, omitting source and commit identifiers.
   Review activity patterns before sharing. It cannot restore the ledger.
 
-Export opens an existing Auditor schema 1, 2, 3 or 4 ledger with SQLite URI
+Export opens an existing Auditor ledger, schema 1 to 5, with SQLite URI
 `mode=rw`. It checks the table definitions, integrity and foreign keys before
 staging either output. Only `scan` initializes or migrates a ledger. A missing,
 empty file, unrelated database, corrupt input or unsupported version cannot
@@ -113,7 +113,8 @@ are unverified. See the [release review](docs/Release-Review.md).
 
 ## Command reference
 
-- `auditor scan [--config FILE]` imports matching local history and applies mode declarations.
+- `auditor scan [--config FILE]` imports matching history from one branch of every active source and applies mode declarations.
+- `auditor scan --finish SOURCE_ID [--config FILE]` scans only that source, one last time. See [Finishing a source](#finishing-a-source).
 - `auditor export [--config FILE] [--summary-version 1|2|3]` writes both full-ledger outputs offline. Version 1 remains the default. Choose 2 for historical rule and method totals, unresolved volume and local language metadata. Choose 3 to add active days by AI service, model and version.
 - `auditor --help`, `auditor scan --help` and `auditor export --help` show usage.
   Invalid arguments and failed operations return nonzero.
@@ -170,8 +171,13 @@ their defaults. Strings must be nonblank.
 
 - `ledger` is the local SQLite filename. `sources` is a required array. Give
   each source a unique stable string `id` and a nonempty array of clone
-  `paths`. List duplicate clones as aliases under one ID. Keep that ID when
-  moving a clone. Two IDs cannot own the same normalized path.
+  `paths`. **Order matters: the first path decides which history counts.** The
+  others only supply objects missing from it. Keep the ID when moving a clone.
+  Two IDs cannot own the same normalized path.
+- Each source may name a `branch`, which defaults to `main`. Use the short name,
+  such as `master` or `release/stable`. Full refs, names starting with
+  `origin/`, `heads/`, `tags/` or `remotes/`, options, revisions and names Git
+  itself forbids are rejected.
 - Supply at least one entry across the `names`, `emails` and
   `authorAddressAliases` arrays. Names and emails are exact Git author aliases, preserving case and whitespace. Use simple email
   addresses such as `casey@example.test`. `coAuthors` defaults to `false`.
@@ -223,7 +229,7 @@ Each commit takes its mode from the first rule that applies.
 To correct authorship for retained activity, edit the source declarations in
 the configuration and run `scan` again. Auditor applies the changes using
 stored UTC dates even when the source is unavailable. The scan still reports
-incomplete coverage until the source is accessible again.
+incomplete coverage until the source is accessible again, unless it is finished.
 
 ## AI assistance and services
 
@@ -317,22 +323,56 @@ never guesses the rest, so **list every model label you want before scanning**.
 ### Check the identities before the first scan
 
 Auditor has no built-in identities. List the ones your clones actually contain.
-Run this in Bash for each clone and keep the output private, because it can
+Run this in Bash for the **first path** of each source, setting `clone` to it and
+`branch` to the source's branch. Keep the output private, because it can
 name other people. It reads local history only and never fetches missing objects.
-Keep every option, because they make Git read the same commits, trailers and text
-encoding as Auditor, whatever your Git settings or replacement refs say.
+Keep every line, because they make Git select the same branch and read the same
+commits, trailers and text encoding as Auditor, whatever your Git settings or
+replacement refs say.
 
 ```bash
 (
   set -o pipefail
+  clone=/path/to/clone
+  branch=main
+  export GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null \
+    GIT_CONFIG_NOSYSTEM=1 HOME=/dev/null XDG_CONFIG_HOME=/dev/null
+  if [ -e "$clone/.git" ]; then clone=$clone/.git; fi
+  # Print the commit of one exact ref, or nothing if there is no such ref.
+  tip() {
+    found=$(git --git-dir="$clone" for-each-ref --format='%(objectname) %(refname) %(symref)' "$1/$branch" 2>&1) || return
+    case $found in *': '*) return 1 ;; esac
+    # A symbolic ref must stay beside the ref that was asked for.
+    found=$(printf '%s\n' "$found" | awk -v space="$1/" -v ref="$1/$branch" \
+      '$2 == ref { print ($3 == "" || index($3, space) == 1) ? $1 : "elsewhere" }')
+    if [ -n "$found" ]; then
+      # The listing can hide an unreadable ref behind an older packed one.
+      exact=$(git --git-dir="$clone" -c core.warnAmbiguousRefs=false rev-parse --verify "$1/$branch") || return
+      [ "$exact" = "$found" ] || return
+      printf '%s\n' "$found"
+    else
+      # Only a path that does not exist, or a folder, means there is no such ref.
+      file=$(git --git-dir="$clone" rev-parse --git-path "$1/$branch") || return
+      if state=$(LC_ALL=C ls -d "$file" 2>&1); then [ -d "$file" ] && [ ! -L "$file" ]; return; fi
+      case $state in *'No such file'* | *'Not a directory'*) ;; *) return 1 ;; esac
+    fi
+  }
+  select_tip() {
+    remotes=$(git --git-dir="$clone" remote) && bare=$(git --git-dir="$clone" rev-parse --is-bare-repository) || return
+    if [ -z "$remotes" ]; then tip refs/heads; return; fi
+    selected=$(tip refs/remotes/origin) || return
+    if [ -z "$selected" ] && [ "$bare" = true ]; then selected=$(tip refs/heads) || return; fi
+    printf '%s\n' "$selected"
+  }
   listing() {
-    GIT_ALLOW_PROTOCOL='' GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null \
-      git --no-replace-objects -c trailer.separators=: \
-      -c advice.graftFileDeprecated=false -C /path/to/clone \
-      log --branches --remotes --no-merges --encoding=UTF-8 --format="$1" |
+    git --no-replace-objects -c trailer.separators=: \
+      -c advice.graftFileDeprecated=false --git-dir="$clone" \
+      log --no-merges --encoding=UTF-8 --format="$1" "$commit" -- |
       sort | uniq -c | sort -rn
   }
-  listing '%an <%ae>' &&
+  commit=$(select_tip) && [ -n "$commit" ] &&
+    [ "$(git --git-dir="$clone" cat-file -t "$commit")" = commit ] &&
+    listing '%an <%ae>' &&
     listing '%(trailers:key=Co-authored-by,key=Assisted-by,unfold)' ||
     { echo 'FAILED: discard this listing' >&2; exit 1; }
 )
@@ -340,7 +380,9 @@ encoding as Auditor, whatever your Git settings or replacement refs say.
 
 **If it fails, discard everything it printed**, even if some identities appear.
 A partial listing can miss one, and recorded commits are never rechecked.
-Restore the missing history and run it again before continuing.
+Check the branch name, restore the missing history and run it again before
+continuing. It reads only this one clone, so it fails where a scan could borrow
+an object from another configured path.
 
 1. The first list shows authors. Copy your own ordinary addresses into
    `emails`. Copy any malformed spelling of yours exactly into
@@ -353,7 +395,7 @@ Restore the missing history and run it again before continuing.
    and blank is unchecked. Expect no blanks in a new ledger. The second lists
    what was recognized. Look for services with missing models or versions.
 4. Compare the matches with the listing, but do not expect equal totals. The
-   listing counts trailers by any author in one clone. The first query counts
+   listing counts trailers by any author on the selected branch. The first query counts
    your qualifying commits once per source, and reports count distinct days.
    Repeated trailers, alias clones and two agents on one commit all make the
    listing higher. Investigate any other difference for the rules above.
@@ -368,20 +410,41 @@ GROUP BY source, service, model, version;
 
 ## Local history coverage
 
-Auditor walks all parents of commits reachable from local branches
-(`refs/heads/*`) and remote-tracking branches (`refs/remotes/*`) at the
-configured paths. It never fetches. Remote-tracking refs reflect only the
-last local update. Tag-only and detached-HEAD-only commits are outside coverage.
-A shallow clone contributes its available history. Shallow, unavailable or
-unreadable repositories leave their logical source incomplete for retry.
+Each source counts the commits reachable from one branch, `main` unless the
+source names another `branch`. The first configured path decides where that
+branch is read.
 
-Each logical source counts a full commit ID once across branches and clone
-aliases, skipping its completed ledger entries. All accessible aliases of the same
-source and Git object format can supply complementary objects, even when
-they have no pending qualifying commits. Failed extraction
-is retried at other candidate clones. A missing or shallow alias still leaves
-a coverage warning because it may have unique refs. Days use the author's UTC
-instant. Merge traversal includes both sides, but history enumeration alone
+First path | Ref read for branch `B`
+--- | ---
+No configured remote | `refs/heads/B`
+Ordinary clone or linked worktree with a remote | `refs/remotes/origin/B`
+Bare clone with a remote | `refs/remotes/origin/B` if present, otherwise `refs/heads/B`
+
+Auditor resolves that ref once and walks all parents of the resulting commit.
+Commits merged from side branches count. Commits on unmerged branches, tags or a
+detached HEAD do not, and neither do unpushed commits in an ordinary clone. The
+checked-out branch and `origin/HEAD` are ignored. Auditor never fetches, so
+`origin/B` is only as current as your last fetch. A missing, broken or unreadable
+ref leaves the source incomplete. Nothing else is used in its place.
+
+Any configured remote counts as a remote in this table, whatever its name, but
+Auditor only looks under `refs/remotes/origin/`. An ordinary clone whose only
+remote has another name is therefore incomplete. A bare one reads `refs/heads/B`.
+
+A second clone never adds its own branches. Every accessible path of the same
+source and Git object format can supply objects missing from the first, even
+when it has no pending commits. Each configured path must still be available and
+complete. A shallow first path contributes its available history. Shallow, unavailable or
+unreadable paths leave the source incomplete for retry. If you no longer
+need a clone, remove its path from `paths` and scan again. If it was the first
+path, check that the next one has the branch you want.
+
+**Older ledgers keep their wider scope.** Earlier versions counted every local and
+remote-tracking branch. Those commits stay recorded and nothing marks them. For
+totals limited to the selected branches, start with a fresh ledger.
+
+Each source counts a full commit ID once and skips its completed ledger entries.
+Days use the author's UTC instant. Merge traversal includes both sides, but history enumeration alone
 cannot isolate contributions made only during merge conflict resolution.
 
 Change extraction omits merge statistics to avoid counting changes from
@@ -393,8 +456,8 @@ until the missing objects are restored locally.
 
 Keep the logical source ID stable when moving a clone. List additional clones
 under that same ID to share completion records. Every scan checks all reachable
-history regardless of date. Removing a path or branch, or scanning an empty
-repository, leaves captured activity intact. Rewriting or cherry-picking a
+history regardless of date. Removing a path, force-pushing or changing the
+branch leaves captured activity intact and can add commits with new IDs. Rewriting or cherry-picking a
 commit can give it a new ID, so the same work may count again.
 
 The scan coordinator commits one result at a time. After interruption or
@@ -407,6 +470,36 @@ no patch equivalence check. Matching a co-author credits the whole observed
 commit as shared activity without fractional splits or claims of exclusivity.
 Only include reviewed agent work when assigning assistance. Dates alone cannot
 establish assistance. A missing AI trailer does not prove independent work. There are no per-commit or mixed-line mode overrides.
+
+## Finishing a source
+
+When you will lose a repository for good, such as on leaving a job, finish its
+source while you still have the clone. Remote access is not needed.
+
+```sh
+auditor scan --finish old-job
+```
+
+This runs a full scan of that source alone, even if an earlier one succeeded. Only
+if everything succeeds does it mark the source finished. Otherwise the source
+stays active, keeps its progress and can be retried. An unknown ID is rejected
+before the ledger is opened. Finishing covers the selected history available in
+the local clone and says nothing about whether upstream has newer commits.
+
+- Later scans never read a finished source's repository, even if the path is
+  gone or has new commits. It no longer counts as missing. Repeating the
+  request reports that it is already finished.
+- Its records stay in every export. Editing its mode declarations still works.
+  Leave the source in the configuration, with its old paths, for that.
+- Auditor never finishes a source on its own. An active source whose clone is
+  missing stays incomplete. Removing a source from the configuration keeps its
+  records and its state.
+- There is no way to reopen a finished source.
+
+Before you give up the clone, follow the
+[finishing procedure](docs/Archival-Acceptance.md#finish-a-source-before-losing-its-clone)
+to confirm that a **restored** backup holds the finished state and final activity.
+The ledger cannot restore code, other branches, stashes or uncommitted work.
 
 ## How language counts work
 
@@ -445,12 +538,14 @@ Linguist analysis.
 ## Ledger versions and reports
 
 Before upgrading, export the older ledger to a fresh directory, verify the
-copy and keep it separately. The first scan migrates schema 1, 2 or 3 to schema 4
-in an exclusive transaction without replacing any existing records. Schema 3
+copy and keep it separately. The first scan, including `--finish`, migrates
+schemas 1 to 4 to schema 5 in an exclusive transaction without replacing any existing records. Schema 3
 added `co_author_checks`, with one row per commit inspected for AI trailers.
 Schema 4 adds `service_credits`, with one row per recognized service, model and
-version on a commit. Empty text there means unknown. Migration adds no rows to
-either table, so earlier matches keep an unknown service. `classification_runs`
+version on a commit. Empty text there means unknown. Schema 5 adds
+`finished_sources`, with one row per finished source. Migration adds no rows to
+these tables, so earlier matches keep an unknown service and every source stays
+active, whatever its last status. `classification_runs`
 records the rule version for each newly completed commit. `classifications`
 groups its additions and deletions by method and language. An empty language
 with method `unclassified` represents unresolved volume. Neither table stores
@@ -458,7 +553,7 @@ file names or contents. Join both on `(source, token)` to inspect a private
 sample. A missing run means the earlier scanner retained no evidence. Its
 unresolved volume is unknown. Old counts remain available and unchanged.
 Exporting an older ledger alone preserves its schema. Older binaries cannot
-read schema 4. Restore the verified original separately if needed.
+read schema 5. Restore the verified original separately if needed.
 
 In the [JSON report](docs/summary-v1.md), a nonzero addition or deletion makes
 that UTC author date active for the language. Overall days count the union
@@ -476,7 +571,11 @@ measures cannot establish productivity, effort or years of experience.
 - For incomplete scans, check each configured alias, permissions, shallow
   boundaries and local object availability. Git warnings can also fail reads.
   Repair the local history separately and retry. An unavailable alias can
-  leave coverage incomplete even if other work succeeded.
+  leave coverage incomplete even if other work succeeded. Remove an obsolete one
+  from `paths`.
+- For a missing branch, check the source's `branch` and the
+  [ref Auditor reads](#local-history-coverage) in its first path. Fetching is up
+  to you.
 - For unexpected totals, check exact aliases, ref reachability, UTC dates,
   exclusions and unresolved volume. Test changed rules with a separate empty
   ledger while keeping the original safe.
