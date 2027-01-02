@@ -270,22 +270,29 @@ Status: proposed, not approved. Where approved, this supersedes the "no fetching
 - Credentials are read-only and separate for each employer or owner, so that one can be revoked alone. Keep them out of the configuration file, ledger, logs and exports.
 - The operating system schedules the work, for example with a systemd timer. Auditor does not gain its own scheduler.
 - Only pushed work is visible. Unpushed branches and stashes on other machines are outside coverage.
+- Each fetch names its refs explicitly, mapping the selected upstream branch to the ref that `scan` reads, for example `+refs/heads/main:refs/remotes/origin/main`. A plain `git fetch` in a bare clone can succeed without moving any branch. A fetch counts as successful only when that ref matches the upstream tip it reported, including after an upstream force-push.
 - A failed fetch leaves the clone and recorded activity untouched. Record the last successful fetch for each source and report a source as out of date, rather than presenting old data as current.
 
 **Source lifecycle**
 
 1. *Active.* Fetched and scanned on schedule. A missing clone or failed fetch is a problem to report.
-2. *Finished.* Set by the user, for example on leaving an employer. First fetch once more if access remains, then scan. The source is finished only if that scan is complete for the history in its clone. A failed last fetch does not prevent this, but its date stays on record.
-3. *Removed.* Once a source is finished and a ledger backup containing it has been verified, its clone can be deleted. Auditor reports that it is safe to delete; the user deletes it. Recorded activity stays, and later scans do not report the missing clone as incomplete coverage.
+2. *Finished.* Set by the user, for example on leaving an employer. First fetch once more if access remains, then scan. The source is finished only if that scan is complete for the selected ref. The ledger records the finished state and the commit at which the final scan ended. A failed last fetch does not prevent this, but the failure, or an unknown last fetch, stays on record permanently.
+3. *Removed.* The user has deleted a finished source's clone. Recorded activity stays, and later scans do not report the missing clone as incomplete coverage. Any last-fetch failure or unknown freshness remains visible as history.
+
+**Backup check.** For a finished source, Auditor can report only that its *final measurement is backed up*. This requires a restored snapshot that contains the finished state and the results of that specific final scan. A valid snapshot that merely contains the source, such as one taken before the final scan, does not qualify.
+
+Auditor never says that a clone is safe to delete. The ledger cannot restore source files, unpushed branches, stashes or uncommitted changes, and the clone may hold the only copy. Checking for these and deciding whether to delete are the user's separate task.
 
 Deleting a clone is a one-way step for measurement. Later changes to language rules, identities or AI service labels cannot be applied to its commits without another copy of the repository.
 
 **Sources that can no longer be fetched.** Scan these where the clones already are, mark them finished, and use the resulting ledger to start the server's. Their repositories are never copied to the server.
 
-**Branches.** Decided: count only the main branch of every source, including employers'. There is no option to count other branches. Work that is never merged is not counted, and the user accepts losing a few days of unmerged work if access ends suddenly. This avoids counting abandoned drafts and rewritten copies of merged work.
+**Branches.** Decided: count only the main branch of every source, including employers'. There is no option to count other branches. Work that is never merged is not counted, and the user accepts losing a few days of unmerged work if access ends suddenly. This avoids counting abandoned drafts, and side-branch originals whose squashed or rebased replacement reached the main branch. It does not undo activity already recorded from a main branch that is later rewritten; section 6.2 keeps those records, and the replacement commits count as new.
 
-- The branch is `main` unless the source names another, such as `master` in older repositories. If the named branch does not exist, report the source as incomplete; never guess a substitute. Do not rely on the default branch recorded in a clone (`origin/HEAD`), which can still name a branch abandoned years ago.
-- Read the remote's branch as last fetched. In an ordinary clone that is the remote-tracking branch, because a local `main` can lag behind it or hold unpushed commits. Use the local branch only where no remote-tracking branch exists, as in a bare clone.
+- Each source has exactly one scan tip: one full ref in one authoritative clone. The default ref is `refs/remotes/origin/main`. A source may name another remote or branch, such as `master` in older repositories. Other remotes are ignored.
+- If the selected ref does not exist, report the source as incomplete and never guess a substitute. In particular, do not fall back to a local `main`, which can lag behind the remote or hold unpushed commits. Do not rely on the default branch recorded in a clone (`origin/HEAD`), which can still name a branch abandoned years ago.
+- A local branch such as `refs/heads/main` supplies the tip only when the user explicitly designates the source as local-only.
+- The first configured path of a source is its authoritative clone. If it is missing and the source is not finished, report the source as incomplete until the user corrects the path or the order. Other paths may supply missing objects but never add tips, even where their refs differ.
 - This applies to local scans as well as hosted ones, and replaces the all-branches policy in section 6.1.
 
 **Protection.** The server holds employers' code while a source is active, and its ledger holds source names, commit identifiers, dates and line counts. Require an encrypted disk, no public access, and encrypted backups of the ledger stored elsewhere. Add an employer's repositories only where that employer permits both the copy and the retained records.
@@ -294,12 +301,16 @@ Deleting a clone is a one-way step for measurement. Later changes to language ru
 
 **Acceptance evidence.** Use synthetic remotes to show that:
 
-- an unchanged repeat run adds nothing;
+- an unchanged repeat run adds nothing, and advancing the remote between runs moves the scanned ref and adds exactly the new commits, in both bare and ordinary clones;
 - a failed fetch is reported and loses nothing;
 - an incomplete final scan cannot finish a source;
-- deleting a finished clone changes no totals and raises no coverage warning;
+- deleting a finished clone changes no totals, raises no coverage warning and keeps any last-fetch failure visible;
+- a valid snapshot taken before the last qualifying commit fails the backup check, and a restored snapshot taken after finishing passes;
 - a ledger created on one machine continues on another under the same source IDs without double counting;
-- the branch rule excludes an unmerged branch and a rewritten copy, and reports a missing main branch;
+- an unmerged branch is not counted, and a missing tracking ref beside a local `main` with unpushed commits is reported as incomplete without counting them;
+- a second remote, or another clone of the same source with a different tip, adds no commits;
+- on a fresh scan, a side-branch draft whose squashed or rebased replacement reached the main branch counts only the replacement;
+- when the main branch is rewritten between scans, the earlier record is kept and each new eligible commit is ingested once;
 - no credential appears in the ledger, logs or exports.
 
 ## 9. Implementation and verification
