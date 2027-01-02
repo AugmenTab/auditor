@@ -203,11 +203,18 @@ Known limits:
   whose remote has another name is incomplete. A branch whose own name starts with
   `origin/`, `heads/`, `tags/` or `remotes/` cannot be selected.
 - A finished source cannot be reopened.
-- Export needs an SQLite library built with URI filename support, as Debian's is.
-  Without it, every export fails cleanly. This predates the change.
 - Object recovery from other paths needs the same Git object format.
 
 Independent review is outstanding. No real repository was scanned.
+
+## Export on other SQLite builds
+
+Export used SQLite URI filenames to avoid creating a ledger. Builds without
+`SQLITE_USE_URI`, such as those on Arch-based distributions, read them as
+ordinary names, so every export failed. `src/Auditor/Ledger.hs` now passes the
+same restriction as `sqlite3_open_v2` flags for each connection. It depends on
+no compile-time or process-wide setting. `tests/uri-check.sh` runs export with
+URI filenames off, before and after SQLite is initialized.
 
 ## Scan and export measurements
 

@@ -30,19 +30,29 @@ import Auditor.Assistance (Assistance (..))
 import Auditor.Config (AgentCheck (..), Mode (..), modeName, parseMode)
 import Auditor.Language (Observation (..), methodName)
 import Auditor.Ledger.Schema
-import Control.Exception (mask, onException)
-import Control.Monad (forM_, unless, void, when)
+import Control.Exception (bracket, mask, onException, throwIO)
+import Control.Monad (forM_, unless, when)
+import Data.ByteString (useAsCString)
+import Data.IORef (newIORef)
 import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 import Data.Text (pack, unpack)
+import Data.Text.Encoding (encodeUtf8)
 import Data.Time (Day)
 import Database.Beam
 import Database.Beam.Backend.SQL.BeamExtensions
 import Database.Beam.Sqlite (runBeamSqlite)
 import qualified Database.SQLite.Simple as SQL
+import Database.SQLite.Simple.Internal (Connection (..))
+import Database.SQLite3.Bindings.Types (CDatabase, CError (..), Error (..), decodeError)
+import Database.SQLite3.Direct (Database (..), close)
+import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..))
+import Foreign.Marshal.Alloc (alloca)
+import Foreign.Ptr (Ptr, nullPtr)
+import Foreign.Storable (peek, poke)
 import System.Directory (getFileSize, makeAbsolute)
 
 newtype Ledger = Ledger SQL.Connection
@@ -62,50 +72,49 @@ data Activity = Activity
   }
   deriving (Eq, Show)
 
-foreign import capi unsafe "sqlite3.h sqlite3_config" configureSQLite :: CInt -> CInt -> IO CInt
+foreign import capi "sqlite3.h sqlite3_open_v2" openFlagged :: CString -> Ptr (Ptr CDatabase) -> CInt -> CString -> IO CInt
 
-foreign import capi "sqlite3.h value SQLITE_CONFIG_URI" uriFilenames :: CInt
+foreign import capi "sqlite3.h value SQLITE_OPEN_READONLY" readOnly :: CInt
 
--- Export opens ledgers through URI filenames, which some distributions leave
--- off by default. SQLite accepts this setting only before its first use in the
--- process and ignores later calls.
-enableURIs :: IO ()
-enableURIs = void (configureSQLite uriFilenames 1)
+foreign import capi "sqlite3.h value SQLITE_OPEN_READWRITE" readWrite :: CInt
+
+-- Open a database that must already exist. SQLite never creates one under
+-- these flags, and they need no URI filename, which some builds leave off.
+withExisting :: CInt -> FilePath -> (SQL.Connection -> IO a) -> IO a
+withExisting flags path = bracket open SQL.close
+  where
+    open = useAsCString (encodeUtf8 (pack path)) $ \name -> alloca $ \slot -> do
+      poke slot nullPtr
+      result <- decodeError . CError <$> openFlagged name slot flags nullPtr
+      database <- Database <$> peek slot
+      case result of
+        ErrorOK -> Connection database <$> newIORef 0
+        -- SQLite can return a handle that needs closing even after a failure.
+        _ -> close database >> throwIO (SQL.SQLError result "Cannot open ledger" "")
 
 -- Use the scoped connection sequentially within the callback.
 withLedger :: FilePath -> Operation -> (Ledger -> IO a) -> IO a
-withLedger file Scan action = do
-  enableURIs
-  SQL.withConnection file $ \conn -> do
-    SQL.execute_ conn "PRAGMA foreign_keys = ON"
-    exclusive conn (migrate conn)
-    action (Ledger conn)
+withLedger file Scan action = SQL.withConnection file $ \conn -> do
+  SQL.execute_ conn "PRAGMA foreign_keys = ON"
+  exclusive conn (migrate conn)
+  action (Ledger conn)
 withLedger file Export action = do
-  enableURIs
   path <- makeAbsolute file
   size <- getFileSize path
   unless (size > 0) (fail "Empty ledger")
-  -- SQLite URI mode prevents creation even if the path disappears after stat.
-  let location = "file:" ++ concatMap escape path
-      uri = location ++ "?mode=rw"
   -- Closing a writable WAL connection can checkpoint an unrelated database.
   -- Reject unknown formats read-only, then recheck under the operation lock.
-  SQL.withConnection (location ++ "?mode=ro") checkVersion
-  SQL.withConnection uri $ \conn -> do
+  withExisting readOnly path checkVersion
+  withExisting readWrite path $ \conn -> do
     mode <- SQL.query_ conn "PRAGMA journal_mode" :: IO [SQL.Only String]
     case mode of
       -- Reserve the WAL writer while VACUUM runs outside a transaction.
       [SQL.Only "wal"] -> SQL.withExclusiveTransaction conn $ do
         validateExport conn
-        SQL.withConnection uri (action . Ledger)
+        withExisting readWrite path (action . Ledger)
       _ -> do
         exclusive conn (validateExport conn)
         action (Ledger conn)
-  where
-    escape '%' = "%25"
-    escape '?' = "%3f"
-    escape '#' = "%23"
-    escape c = [c]
 
 exclusive :: SQL.Connection -> IO () -> IO ()
 exclusive conn prepare = do

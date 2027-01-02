@@ -26,8 +26,8 @@ working directory. Keep the live ledger separate from these destinations.
   classification versions and coverage, omitting source and commit identifiers.
   Review activity patterns before sharing. It cannot restore the ledger.
 
-Export opens an existing Auditor ledger, schema 1 to 5, with SQLite URI
-`mode=rw`. It checks the table definitions, integrity and foreign keys before
+Export opens an existing Auditor ledger, schema 1 to 5, and never creates
+one. It checks the table definitions, integrity and foreign keys before
 staging either output. Only `scan` initializes or migrates a ledger. A missing,
 empty file, unrelated database, corrupt input or unsupported version cannot
 replace a good backup. A successfully initialized ledger with zero commits
@@ -59,9 +59,7 @@ pkg-config --modversion sqlite3
 ```
 
 Check both SQLite versions against `SQLITE_VERSION`. The `systemlib` flag
-selects this library for Beam through direct-sqlite 2.3.27. Auditor turns on
-SQLite's URI filenames itself, so export also works where a distribution leaves
-them off. Later versions
+selects this library for Beam through direct-sqlite 2.3.27. Later versions
 require a newer SQLite header. In Cabal's user config
 (`cabal path` shows its location, `cabal user-config init` creates it on a
 fresh install), use `url: https://hackage.haskell.org/` under the Hackage
