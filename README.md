@@ -26,8 +26,8 @@ working directory. Keep the live ledger separate from these destinations.
   classification versions and coverage, omitting source and commit identifiers.
   Review activity patterns before sharing. It cannot restore the ledger.
 
-Export opens an existing Auditor ledger, schema 1 to 5, with SQLite URI
-`mode=rw`. It checks the table definitions, integrity and foreign keys before
+Export opens an existing Auditor ledger, schema 1 to 5, and never creates
+one. It checks the table definitions, integrity and foreign keys before
 staging either output. Only `scan` initializes or migrates a ledger. A missing,
 empty file, unrelated database, corrupt input or unsupported version cannot
 replace a good backup. A successfully initialized ledger with zero commits

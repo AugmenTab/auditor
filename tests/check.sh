@@ -27,6 +27,7 @@ for group in "${groups[@]}"; do
       mkdir "/fixtures/$group"
       ln -sfn "/fixtures/$group" /fixture
       if [[ $group == export ]]; then
+        bash tests/uri-check.sh
         /tmp/auditor export --help > /fixture/help
         (cd /fixture && python3 /work/tests/export-check.py)
       elif [[ -f tests/$group-check.py && $group != archive ]]; then
