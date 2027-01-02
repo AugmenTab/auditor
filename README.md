@@ -513,7 +513,7 @@ Git supplies textual line statistics for roots and ordinary changes. Auditor
 uses the historical new path and blob for additions and the old ones for
 deletions, including detected renames. Binary entries, excluded sides and
 unchanged renames contribute no lines. An exact language override wins on
-eligible paths. Otherwise `auditor-4` uses the bundled GitHub Linguist catalog
+eligible paths. Otherwise `auditor-5` uses the bundled GitHub Linguist catalog
 (see `src/Auditor/Linguist/Catalog.hs` for the pinned revision).
 
 Auditor adds **Black** (`.blk`, canonical color `#000000`) locally in
@@ -534,12 +534,12 @@ No parser or override is required.
 4. If several languages still fit, apply Linguist's own content rules for the
    extension to the first 50 KiB. For example, `.ts` is XML with a `<TS` tag
    and TypeScript otherwise. The usual language counts as `extension` evidence
-   and a content match as `syntax`. Auditor covers `.h`, `.html`, `.json`,
-   `.md`, `.properties`, `.rs`, `.sql`, `.ts`, `.tsx`, `.txt`, `.yaml` and
-   `.yml`. An OpenAPI file gets Linguist's own label, such as `OASv3-yaml`.
+   and a content match as `syntax`. Auditor covers `.cs`, `.ex`, `.gd`,
+   `.h`, `.html`, `.json`, `.md`, `.php`, `.pl`, `.properties`, `.rs`, `.sol`,
+   `.sql`, `.ts`, `.tsx`, `.txt`, `.vim`, `.yaml` and `.yml`. An OpenAPI file gets Linguist's own label, such as `OASv3-yaml`.
    Other shared extensions stay unresolved without clear hints.
 
-Rule sets before `auditor-4` left most of these unresolved. Recorded commits keep
+Rule sets before `auditor-5` left some or all of these unresolved. Recorded commits keep
 their earlier result, so start a fresh ledger to apply the new rules to them.
 
 Only a unique compatible result earns a language. Missing hints, unresolved

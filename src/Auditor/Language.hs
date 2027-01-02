@@ -16,7 +16,7 @@ import Data.Text.Encoding.Error (lenientDecode)
 import System.FilePath (takeFileName)
 
 ruleVersion :: String
-ruleVersion = "auditor-4/" ++ catalogRevision
+ruleVersion = "auditor-5/" ++ catalogRevision
 
 -- Local additions stay independent of the generated Linguist catalog.
 data LocalLanguage = LocalLanguage
