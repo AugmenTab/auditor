@@ -1,9 +1,15 @@
-module Auditor.Git (git, gitDirectory, runGit, withBatch) where
+{-# LANGUAGE OverloadedStrings #-}
+
+module Auditor.Git (git, gitDirectory, runGit, withBatch, Store (..), openStore, sharing, checked, require) where
 
 import Control.Concurrent (forkFinally, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (throwIO)
+import Control.Monad (unless)
 import qualified Data.ByteString.Char8 as B
-import System.Directory (doesPathExist)
+import Data.List (intercalate)
+import GHC.Foreign (peekCString)
+import GHC.IO.Encoding (getFileSystemEncoding)
+import System.Directory (doesPathExist, makeAbsolute)
 import System.Environment (getEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -46,6 +52,43 @@ gitProcess extra args = do
                ("GIT_TERMINAL_PROMPT", "0")
              ]
   pure command {env = Just environment, std_out = CreatePipe, std_err = CreatePipe}
+
+-- The objects of one clone, in the SHA-1 or SHA-256 format.
+data Store = Store {clone :: FilePath, format :: String, objects :: FilePath}
+
+openStore :: FilePath -> IO Store
+openStore path = do
+  dir <- gitDirectory path >>= makeAbsolute
+  algorithm <- checked (git dir ["rev-parse", "--show-object-format"])
+  require (algorithm `elem` ["sha1\n", "sha256\n"])
+  location <- checked (git dir ["rev-parse", "--git-path", "objects"])
+  require (B.length location > 1 && B.last location == '\n')
+  encoding <- getFileSystemEncoding
+  directory <- B.useAsCString (B.init location) (peekCString encoding) >>= makeAbsolute
+  pure (Store path (B.unpack (B.init algorithm)) directory)
+
+-- Read one store first, then the others of the same object format. Only
+-- objects are shared, never another clone's refs, config or shallow boundary.
+sharing :: Store -> [Store] -> [(String, String)]
+sharing current stores =
+  [ ("GIT_OBJECT_DIRECTORY", objects current),
+    ("GIT_ALTERNATE_OBJECT_DIRECTORIES", intercalate ":" alternates)
+  ]
+  where
+    alternates = [quote (objects other) | other <- stores, format other == format current, clone other /= clone current]
+    quote path = "\"" ++ concatMap escape path ++ "\""
+    escape c
+      | c `elem` ("\\\"" :: String) = ['\\', c]
+      | otherwise = [c]
+
+checked :: IO (Bool, B.ByteString) -> IO B.ByteString
+checked action = do
+  (ok, bytes) <- action
+  require ok
+  pure bytes
+
+require :: Bool -> IO ()
+require ok = unless ok (fail "Unavailable or malformed Git data")
 
 withBatch :: [(String, String)] -> FilePath -> (Handle -> Handle -> IO a) -> IO a
 withBatch extra work action = do

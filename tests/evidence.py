@@ -115,5 +115,10 @@ def absent(ledger, token):
 listing, = [b for b in re.findall(r'```bash\n(.*?)```', Path('/work/README.md').read_text(), re.S) if 'trailers:key' in b]
 
 
-def list_addresses(repo, **options):
-    return run('bash', '-c', listing.replace('/path/to/clone', f'/fixture/{repo}'), **options)
+# Root ignores file permissions unless it gives up these capabilities.
+unprivileged = ['setpriv', *[f'--{kind}=-dac_override,-dac_read_search' for kind in ['ambient-caps', 'inh-caps', 'bounding-set']]]
+
+
+def list_addresses(repo, branch='main', prefix=(), **options):
+    script = listing.replace('/path/to/clone', f'/fixture/{repo}').replace('branch=main', f'branch={branch}')
+    return run(*prefix, 'bash', '-c', script, **options)

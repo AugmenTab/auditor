@@ -131,6 +131,13 @@ instance Table CreditT where
   primaryKey =
     CreditKey <$> creditSource <*> creditToken <*> creditService <*> creditModel <*> creditVersion
 
+newtype FinishedT f = Finished {finishedSource :: C f Text}
+  deriving (Generic, Beamable)
+
+instance Table FinishedT where
+  data PrimaryKey FinishedT f = FinishedKey (C f Text) deriving (Generic, Beamable)
+  primaryKey = FinishedKey . finishedSource
+
 data LedgerDb f = LedgerDb
   { dbSources :: f (TableEntity SourceT),
     dbCommits :: f (TableEntity CommitT),
@@ -140,7 +147,8 @@ data LedgerDb f = LedgerDb
     dbClassifications :: f (TableEntity ClassificationT),
     dbCoAuthorChecks :: f (TableEntity CheckT),
     dbServiceCredits :: f (TableEntity CreditT),
-    dbDeclarations :: f (TableEntity DeclarationT)
+    dbDeclarations :: f (TableEntity DeclarationT),
+    dbFinishedSources :: f (TableEntity FinishedT)
   }
   deriving (Generic, Database Sqlite)
 
@@ -149,7 +157,7 @@ schema = defaultDbSettings
 
 -- Each version extends the previous one.
 versions :: [[SQL.Query]]
-versions = [versionOne, versionTwo, versionThree, versionFour]
+versions = [versionOne, versionTwo, versionThree, versionFour, versionFive]
 
 -- Called under the operation's initial exclusive transaction.
 migrate :: SQL.Connection -> IO ()
@@ -242,4 +250,12 @@ versionFour =
     \ CHECK(version='' OR model<>''), PRIMARY KEY(source,token,service,model,version),\
     \ FOREIGN KEY(source,token) REFERENCES co_author_checks(source,token)) WITHOUT ROWID",
     "PRAGMA user_version = 4"
+  ]
+
+-- Sources whose final scan succeeded. Only an explicit request adds a row, so
+-- migrated sources stay active whatever their last status was.
+versionFive :: [SQL.Query]
+versionFive =
+  [ "CREATE TABLE finished_sources (source TEXT NOT NULL PRIMARY KEY REFERENCES sources(id)) WITHOUT ROWID",
+    "PRAGMA user_version = 5"
   ]

@@ -74,6 +74,9 @@ run normal
 check_calls
 g update-ref refs/remotes/origin/old "$old"
 run normal
+check_calls
+g merge -q --no-ff -m PRIVATE-merge refs/remotes/origin/old
+run normal
 check_calls "$old"
 size 3
 test "$(query "SELECT day FROM commits WHERE token='$old'")" = 2001-02-03
@@ -192,6 +195,7 @@ check_calls "$replacement"
 size 4
 dump > retained
 git init -q -b main empty
+git -C empty -c user.name=Other -c user.email=other@example.org commit -q --allow-empty -m other
 config mixed.db '"empty"'
 run normal
 check_calls

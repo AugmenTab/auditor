@@ -66,7 +66,8 @@ smoke = do
   check "fleece-serialization-smoke" (isJust expected && decode (encodeSample 17) == expected)
   check "backend round trip" =<< checkBackends
   let parse arg = getParseResult (execParserPure defaultPrefs options [arg])
-  check "scan syntax" (parse "scan" == Just (Scan, "auditor.json"))
+  check "scan syntax" (parse "scan" == Just (Scan Nothing, "auditor.json"))
+  check "finish syntax" (getParseResult (execParserPure defaultPrefs options ["scan", "--finish", "old job"]) == Just (Scan (Just "old job"), "auditor.json"))
   check "export syntax" (parse "export" == Just (Export V1, "auditor.json"))
   let args = ["export", "--config", "other.json"]
   check
@@ -218,7 +219,7 @@ checkHistory tmp = bracket
       let run identities enabled = do
             writeFile "history.json" $
               "{\"ledger\":\"ledger.sqlite\"," ++ identities ++ ","
-                ++ "\"sources\":[{\"id\":\"repo\",\"paths\":[\"clone\"]}],\"coAuthors\":"
+                ++ "\"sources\":[{\"id\":\"repo\",\"paths\":[\"clone\"],\"branch\":\"test\"}],\"coAuthors\":"
                 ++ enabled
                 ++ "}"
             config <- loadConfig "history.json" >>= either fail pure

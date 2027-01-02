@@ -6,6 +6,11 @@ if [[ ! -d $repo ]]; then
   git init -q -b main "$repo"
   git -C "$repo" config user.name SentinelAuthor
   git -C "$repo" config user.email sentinel@mail.invalid
+  # Give Beta a main branch that starts without any eligible commit.
+  if [[ $repo == HiddenB ]]; then
+    GIT_AUTHOR_DATE=2020-01-01T00:00:00Z GIT_COMMITTER_DATE=2020-01-01T00:00:00Z \
+      git -C "$repo" commit -q --allow-empty --author='Other <other@mail.invalid>' -m SentinelMessage
+  fi
 fi
 cd "$repo"
 for day in "$@"; do

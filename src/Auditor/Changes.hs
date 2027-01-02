@@ -2,19 +2,15 @@
 
 module Auditor.Changes (Change (..), Side (..), FileMode (..), Extractor, extractChanges, withExtractors) where
 
-import Auditor.Git (git, gitDirectory, runGit, withBatch)
+import Auditor.Git (Store (..), checked, openStore, require, runGit, sharing, withBatch)
 import Control.Exception (bracket)
 import Control.Monad (forM_, unless, void, when)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isHexDigit)
 import Data.IORef
-import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, fromMaybe)
-import qualified Data.Set as Set
-import GHC.Foreign (peekCString)
-import GHC.IO.Encoding (getFileSystemEncoding)
-import System.Directory (getTemporaryDirectory, makeAbsolute, removeDirectoryRecursive)
+import System.Directory (getTemporaryDirectory, removeDirectoryRecursive)
 import System.FilePath ((</>))
 import System.IO (Handle, hFlush)
 import System.IO.Error (tryIOError)
@@ -43,37 +39,23 @@ data Change
   | TextChange {before :: Maybe Side, after :: Maybe Side}
   deriving (Eq, Ord)
 
-data Store = Store {clone :: FilePath, format :: String, objects :: FilePath}
-
-store :: FilePath -> IO Store
-store path = do
-  dir <- gitDirectory path >>= makeAbsolute
-  algorithm <- checked (git dir ["rev-parse", "--show-object-format"])
-  require (algorithm `elem` ["sha1\n", "sha256\n"])
-  location <- checked (git dir ["rev-parse", "--git-path", "objects"])
-  require (B.length location > 1 && B.last location == '\n')
-  encoding <- getFileSystemEncoding
-  directory <- B.useAsCString (B.init location) (peekCString encoding) >>= makeAbsolute
-  pure (Store path (B.unpack (B.init algorithm)) directory)
-
 extractChanges :: FilePath -> String -> IO (Either String [Change])
-extractChanges repo oid = withExtractors [repo] (Set.singleton repo) $ \extract ->
+extractChanges repo oid = withExtractors [repo] $ \extract ->
   fmap (fromMaybe []) <$> extract repo oid
 
 -- Scope scratch indexes and batch readers to this logical source. Only use
 -- alternate stores with the same object format. Never share a clone's config,
 -- working tree, index, hooks or info/attributes.
-withExtractors :: [FilePath] -> Set.Set FilePath -> (Extractor -> IO a) -> IO a
-withExtractors paths active action = do
-  stores <- catMaybes <$> mapM (fmap (either (const Nothing) Just) . tryIOError . store) paths
+withExtractors :: [FilePath] -> (Extractor -> IO a) -> IO a
+withExtractors paths action = do
+  stores <- catMaybes <$> mapM (fmap (either (const Nothing) Just) . tryIOError . openStore) paths
   let open readers [] = action $ \path oid -> case lookup path readers of
         Nothing -> pure (Left unavailable)
         Just readCommit -> either (const (Left unavailable)) Right <$> tryIOError (readCommit oid)
       open readers (current : rest) =
         withReader current stores $ \reader -> open ((clone current, reader) : readers) rest
-  -- An alias with no pending commits may still hold a required blob.
-  -- Only candidate origins need a scratch index and batch reader.
-  open [] [s | s <- stores, Set.member (clone s) active]
+  -- Every alias may hold a required object, whichever refs it has.
+  open [] stores
   where
     unavailable = "Incomplete historical Git change data"
 
@@ -81,24 +63,12 @@ withReader :: Store -> [Store] -> ((String -> IO (Maybe [Change])) -> IO a) -> I
 withReader current stores action = do
   tmp <- getTemporaryDirectory
   bracket (mkdtemp (tmp </> "auditor.")) removeDirectoryRecursive $ \work -> do
-    let alternates =
-          [ quote (objects other) | other <- stores, format other == format current, clone other /= clone current
-          ]
-        environment =
-          [ ("GIT_OBJECT_DIRECTORY", objects current),
-            ("GIT_ATTR_NOSYSTEM", "1"),
-            ("GIT_ALTERNATE_OBJECT_DIRECTORIES", intercalate ":" alternates)
-          ]
+    let environment = ("GIT_ATTR_NOSYSTEM", "1") : sharing current stores
         run args = checked $ runGit environment (["-C", work] ++ args)
     void $ checked $ runGit [] ["-C", work, "init", "-q", "--template=", "--object-format=" ++ format current]
     withBatch environment work $ \input output -> do
       readObject <- batchReader input output
       action (extractCommit run readObject)
-  where
-    quote path = "\"" ++ concatMap escape path ++ "\""
-    escape c
-      | c `elem` ("\\\"" :: String) = ['\\', c]
-      | otherwise = [c]
 
 -- Consume exactly the advertised byte count and delimiter, including for
 -- binary blobs. Bound retention of recurring small objects to two MiB.
@@ -127,15 +97,6 @@ batchReader input output = do
               body
               (if Map.size saved < 32 then saved else Map.empty)
         pure body
-
-checked :: IO (Bool, Bytes) -> IO Bytes
-checked action = do
-  (ok, bytes) <- action
-  require ok
-  pure bytes
-
-require :: Bool -> IO ()
-require ok = unless ok (fail "Unavailable or malformed Git data")
 
 extractCommit :: Run -> ReadObject -> String -> IO (Maybe [Change])
 extractCommit run get oid = do

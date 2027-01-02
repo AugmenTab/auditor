@@ -36,6 +36,7 @@ printf 'resolution\n' > "$repo/resolution"
 g add .
 merge=$(g commit-tree "$(g write-tree)" -p "$del" -p "$side" -m merge)
 g reset -q --hard "$merge"
+g update-ref refs/remotes/origin/main "$merge"
 printf 'checkout decoy\n' > "$repo/$p"
 cat > bin/git-remote-watch <<'SH'
 #!/bin/sh

@@ -58,6 +58,7 @@ lines = {line.split(None, 1)[1] for line in listed.splitlines() if ' ' in line.s
 assert {f'Co-authored-by: Claude <{claude}>', f'Co-authored-by: Codex <{codex}>', f'{me[0]} <{me[1]}>'} <= lines
 # A missing parent must fail the listing, even when a remote could supply it.
 shutil.copytree(root/'matrix', root/'partial')
+git('partial', 'update-ref', 'refs/remotes/origin/main', 'HEAD')
 missing = tokens[0]
 loose = root/'partial/.git/objects'/missing[:2]/missing[2:]
 loose.unlink()
@@ -227,7 +228,7 @@ configure('unchecked.db', source, **policy)
 assert scan_twice('unchecked.db') == {t: (None, independent) for t in unchecked}
 
 # Supported older ledgers export in place and migrate without new evidence.
-for version in [1, 2, 3]:
+for version in [1, 2, 3, 4]:
     for populated in [False, True]:
         ledger = f'legacy-{version}-{populated}.db'
         with closing(sqlite3.connect(root/ledger)) as db:
@@ -243,11 +244,11 @@ for version in [1, 2, 3]:
                     if version >= 2:
                         db.execute("insert into classification_runs values (?,?,'earlier')", (source_id, token))
                         db.execute("insert into classifications values (?,?,'Python','extension',1,0)", (source_id, token))
-                if version == 3:
+                if version >= 3:
                     db.execute("insert into co_author_checks values ('personal',?,0), ('personal',?,1)", (plain, matched))
                 db.commit()
         before = (root/ledger).read_bytes()
-        tables = ['commits', 'language_counts'] + ['classification_runs', 'classifications'] * (version >= 2) + ['co_author_checks'] * (version == 3)
+        tables = ['commits', 'language_counts'] + ['classification_runs', 'classifications'] * (version >= 2) + ['co_author_checks'] * (version >= 3)
         records = {t: query(ledger, 'select * from ' + t) for t in tables}
         configure(ledger, [('personal', ['personal'], {})] if populated else [], **policy)
         baseline = report()
@@ -256,12 +257,12 @@ for version in [1, 2, 3]:
         assert query('snapshot.sqlite', 'pragma user_version') == [(version,)]
         assert set(baseline) == ({'Python'} if populated else set())
         scan()
-        assert query(ledger, 'pragma user_version') == [(4,)]
-        assert query(ledger, 'select * from service_credits') == []
+        assert query(ledger, 'pragma user_version') == [(5,)]
+        assert query(ledger, 'select * from service_credits') == query(ledger, 'select * from finished_sources') == []
         if version < 3:
             assert query(ledger, 'select * from co_author_checks') == []
         assert {t: query(ledger, 'select * from ' + t) for t in tables} == records
         # Only policy and stored evidence apply. No trailer is read again.
-        checks = {plain: (0, independent), matched: (1, assisted)} if version == 3 else {plain: (None, independent), matched: (None, independent)}
+        checks = {plain: (0, independent), matched: (1, assisted)} if version >= 3 else {plain: (None, independent), matched: (None, independent)}
         assert modes(ledger) == ({**checks, 'old': (None, assisted)} if populated else {})
         assert set(report()) == set(baseline)

@@ -3,6 +3,7 @@ module ConfigAcceptance (main) where
 import Auditor.Assistance (Assistance (..))
 import Auditor.Config
 import Control.Monad (forM_, unless)
+import Data.Either (isLeft)
 import Data.Maybe (isNothing)
 import Data.Time.Calendar (fromGregorian)
 import System.Directory (createDirectoryIfMissing, withCurrentDirectory)
@@ -51,4 +52,26 @@ main = do
   check "aliases alone configure an identity" (authorEmails g == ["dev.example.test"] && detectsAgents g && agentAddresses g == ["claude@example.test"])
   check "canonical credit" (recognize g "Claude Opus 5.10" (Just "claude@example.test") == Just (Just (Assistance "Claude" (Just ("Opus", Just "5.10")))))
   check "unlisted address is not a credit" (isNothing (recognize g "Claude Opus 5.10" (Just "Claude@example.test")))
+  check "default branch" (map (selectedBranch c) ["s", "t"] == ["main", "main"])
+  let branch value = do
+        writeFile "/tmp/settings/branch.json" ("{\"ledger\":\"l\",\"names\":[\"N\"],\"sources\":[{\"id\":\"s\",\"paths\":[\"p\"],\"branch\":" ++ value ++ "}]}")
+        loadConfig "/tmp/settings/branch.json"
+  forM_ ["main", "master", "release/stable", "feature/heads/x", "v1.2", "a@b", "head", "origin", "x-", "d\233j\224", "beef"] $ \name -> do
+    loaded <- branch (quoted name)
+    check ("accept branch " ++ name) (either (const False) ((== name) . (`selectedBranch` "s")) loaded)
+  forM_ (["null", "1", "true", "[]", "{}", "[\"main\"]"] ++ map quoted malformed) $ \value -> do
+    loaded <- branch value
+    check ("reject branch " ++ value) (isLeft loaded)
   check "email only and disable defaults" (null (authorNames e) && not (coAuthors e) && not (excluded e "vendor/x"))
+  where
+    quoted text = "\"" ++ concatMap escape text ++ "\""
+    escape '\\' = "\\\\"
+    escape '\n' = "\\n"
+    escape '\0' = "\\u0000"
+    escape '\DEL' = "\\u007f"
+    escape c = [c]
+    malformed =
+      ["", " ", "a b", "a\n", "a\0", "a\DEL", "-", "--all", "-main", "@", "@{-1}", "main@{1}", "HEAD", "FETCH_HEAD", "ORIG_HEAD"]
+        ++ ["refs/heads/main", "refs/remotes/origin/main", "heads/main", "tags/v1", "remotes/origin/main", "origin/main"]
+        ++ ["main^", "main~1", "main^{commit}", "a..b", "a...b", "^main", ":/fix", "main:file", "ma*n", "ma?n", "ma[i]n", "ma\\in"]
+        ++ ["/main", "main/", "a//b", ".hidden", "a/.b", "main.", "main.lock", "a.lock/b", replicate 40 'a', replicate 64 '0']

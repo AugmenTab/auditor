@@ -348,7 +348,7 @@ scan('history incomplete')
 absent('unreadable.db', bad)
 
 # Older positive results have no service, before and after migration.
-for version in [1, 2, 3]:
+for version in [1, 2, 3, 4]:
     ledger = f'legacy-{version}.db'
     with closing(sqlite3.connect(root/ledger)) as db:
         for n in range(1, version + 1):
@@ -359,7 +359,7 @@ for version in [1, 2, 3]:
             db.execute("insert into language_counts values ('work',?,'Python',1,0)", (token,))
             if mode:
                 db.execute("insert into declarations values ('work',?,?)", (token, mode))
-        if version == 3:
+        if version >= 3:
             db.execute("insert into co_author_checks values ('work',?,1), ('work',?,0)", (first, plain))
         db.commit()
     original = (root/ledger).read_bytes()
@@ -367,7 +367,7 @@ for version in [1, 2, 3]:
     check(course)
     assert (root/ledger).read_bytes() == original
     scan('source unavailable')
-    assert query(ledger, 'pragma user_version') == [(4,)] and not query(ledger, 'select * from service_credits')
-    # Only schema 3 kept a positive check. Earlier modes came from policy, now unset.
-    check(course if version == 3 else [])
+    assert query(ledger, 'pragma user_version') == [(5,)] and not query(ledger, 'select * from service_credits')
+    # Only schemas 3 and 4 kept a positive check. Earlier modes came from policy, now unset.
+    check(course if version >= 3 else [])
     assert observed(ledger)[deletion] == (None, set())

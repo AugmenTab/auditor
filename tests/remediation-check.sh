@@ -94,6 +94,17 @@ git -C other add unrelated.rs
 git -C other commit -qm unrelated --author='Other <other@example.test>'
 mv "repo/$(object main.rs)" missing-rust
 for order in '"repo","other"' '"other","repo"'; do
+  if [[ $order == '"other"'* ]]; then
+    # The first clone alone decides the history, so the new commit is absent.
+    db=narrow.db
+    config "$db" "$order"
+    repeat_scan
+    test "$(sql 'select count(*) from commits')" = 1
+    # Now merge it there, leaving each clone without a different blob.
+    cp -rn repo/.git/objects/. other/.git/objects/
+    rm -f "other/$(object unknown.rs)"
+    git -C other update-ref refs/heads/main "$(git -C other commit-tree 'HEAD^{tree}' -p HEAD -p "$eligible" -m merge)"
+  fi
   db="complete-${order:1:2}.db"
   config "$db" "$order"
   repeat_scan
@@ -134,7 +145,7 @@ dated() {
 dated 1
 sed -i 's/}$/, "languages":[{"path":"forced.blk","language":"Python"}]}/' auditor.json
 repeat_scan
-test "$(sql 'pragma user_version')" = 4
+test "$(sql 'pragma user_version')" = 5
 test "$(sql 'select * from technology_evidence')" = 'legacy|old|dormant|file'
 test "$(sql 'select method,additions from classifications where language="Black"')" = 'extension|10'
 # Model an earlier installed rule version. Completed observations are immutable.
@@ -168,7 +179,7 @@ cd restored
 config recovered.db '"missing"'
 test "$(sqlite3 recovered.db 'pragma integrity_check; pragma foreign_key_check;')" = ok
 /tmp/auditor export --summary-version 2
-for table in sources commits declarations language_counts technology_evidence classification_runs classifications co_author_checks service_credits; do
+for table in sources commits declarations language_counts technology_evidence classification_runs classifications co_author_checks service_credits finished_sources; do
   diff <(sqlite3 ../history.db "select * from $table" | sort) <(sqlite3 snapshot.sqlite "select * from $table" | sort)
 done
 cp ../{legacy,v1,summary}.json /fixtures/

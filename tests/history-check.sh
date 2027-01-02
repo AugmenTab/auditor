@@ -27,20 +27,29 @@ for msg in 'mentions Exact Name and primary@example.org' $'subject\n\nCo-authore
   tip=$(commit 'Exact Name Jr' xalias@example.org "$late" "$msg" -p "$tip")
 done
 tag=$(commit Else primary@example.org "$late" tag)
+unmerged=$(commit Else primary@example.org "$late" unmerged -p "$localtip")
+# Only this merge makes the selected branch hold every eligible commit.
+merged=$(commit Other other@example.org "$late" merged -p "$tip" -p "$remote")
 g update-ref refs/heads/main "$root"
 g update-ref refs/heads/topic "$tip"
 g update-ref refs/heads/shared "$localtip"
-g update-ref refs/remotes/origin/old "$remote"
+g update-ref refs/remotes/origin/main "$merged"
+g update-ref refs/heads/unmerged "$unmerged"
+g update-ref refs/remotes/origin/unmerged "$unmerged"
+g update-ref refs/tags/main "$tag"
 g update-ref refs/tags/only "$tag"
 printf 'dirty\n' >> "$repo/odd name"$'\t''file.hs'
 cp -a "$repo" repos/alias
+git -C repos/alias update-ref refs/remotes/origin/main "$unmerged"
 cp -a "$repo" repos/second
 cp -a "$repo" repos/ignored
 git -C repos/ignored update-ref refs/heads/ignored "$tag"
 git clone -q --depth=1 --branch shared "file://$repo" repos/shallow
 cp -a "$repo" repos/broken
 missing=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-printf '%s\n' "$missing" > repos/broken/.git/refs/heads/missing
+damaged=$(printf 'tree %s\nparent %s\nparent %s\nauthor O <o@example.org> 1 +0000\ncommitter O <o@example.org> 1 +0000\n\ndamaged\n' \
+  "$tree" "$merged" "$missing" | git -C repos/broken hash-object -t commit -w --stdin)
+git -C repos/broken update-ref refs/remotes/origin/main "$damaged"
 git -C repos/broken config remote.origin.promisor true
 git -C repos/broken config remote.origin.partialclonefilter blob:none
 cat > bin/git-remote-watch <<'SH'
@@ -55,7 +64,7 @@ for r in repos/*; do
 done
 mkdir hooks
 for h in post-checkout reference-transaction pre-auto-gc post-index-change pre-commit post-merge post-rewrite post-commit; do cp bin/git-remote-watch "hooks/$h"; done
-sources='[{"id":"one","paths":["repos/local copy","repos/alias"]},{"id":"two","paths":["repos/second"]},{"id":"thin","paths":["repos/shallow"]},{"id":"lost","paths":["repos/absent"]},{"id":"broken","paths":["repos/broken"]}]'
+sources='[{"id":"one","paths":["repos/local copy","repos/alias"]},{"id":"two","paths":["repos/second"]},{"id":"thin","paths":["repos/shallow"],"branch":"shared"},{"id":"lost","paths":["repos/absent"]},{"id":"broken","paths":["repos/broken"]}]'
 for mode in on off names; do
   identities='"names":["Exact Name"],"emails":["primary@example.org","alias@example.org"]'
   trailers=false

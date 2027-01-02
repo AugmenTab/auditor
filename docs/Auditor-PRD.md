@@ -67,7 +67,7 @@ The application must avoid mutating repositories, matching arbitrary author ment
 
 ### 4.2 Returning after a long hiatus
 
-Re-run the scanner against the existing database and currently available repositories. Previously recorded commits are not counted again. Newly available eligible commits are ingested regardless of their age. Missing repositories are reported, not treated as instructions to delete their records.
+Re-run the scanner against the existing database and currently available repositories. Previously recorded commits are not counted again. Newly available eligible commits are ingested regardless of their age. Missing repositories are reported, not treated as instructions to delete their records, unless the user finished that source (section 6.2).
 
 The user can run this process manually whenever convenient. Continuous availability and a powered-on workstation are unnecessary.
 
@@ -85,7 +85,7 @@ Deliver one executable named `auditor`. Only scan and export belong to 0.1.
 
 | Command | Responsibility | Lifecycle |
 |---|---|---|
-| `auditor scan` | Inspect explicitly configured repositories and record eligible activity. | 0.1. Runs to completion or interruption. |
+| `auditor scan` | Inspect explicitly configured repositories and record eligible activity. `--finish SOURCE_ID` runs one source's final scan. | 0.1. Runs to completion or interruption. |
 | `auditor serve` | Local dashboard and read endpoints. Never starts scans implicitly. | 0.2 only. |
 | `auditor export` | Write a private SQLite snapshot and a sanitized JSON summary. | 0.1. Run after scanning. |
 
@@ -101,7 +101,7 @@ The operating system owns scheduling. A later cron entry can call `scan` at any 
 
 - Accept only explicitly configured local repository paths. Do not discover repositories or traverse directories looking for clones.
 - Recognize the user's Git identity from explicitly configured names and/or email aliases. Prefer exact structured email matches where present; support exact structured author-name matching, explicitly listed historical address strings that are not valid emails, and optional exact parsed standard co-author trailers. Never count an arbitrary mention in a commit message as authorship.
-- Scan all local branches and locally available remote-tracking branches. No ref selection options in 0.1. Record this policy. Read only locally present objects. Never fetch missing objects, contact remotes, switch branches, check out files, update refs, write to repositories or invoke hooks.
+- Count one branch per source: `main`, unless the source names another short branch name. The first configured path is authoritative. Read `refs/remotes/origin/B` there, or `refs/heads/B` if the repository has no remote, or if it is bare and has no such tracking ref. Resolve the ref once and walk that commit. A missing, broken or unreadable selection is incomplete and never replaced by another ref, remote or clone. Other paths supply objects only. Read only locally present objects. Never fetch missing objects, contact remotes, switch branches, check out files, update refs, write to repositories or invoke hooks.
 - Obtain added/deleted line counts from Git diff statistics, not from the current contents of a worktree. Root commits and ordinary non-merge commits must be supported. By default omit merge commits' diff statistics to avoid counting integrated changes again; retain qualifying ordinary commits reachable through the selected refs. Document that merge-only resolutions and inaccessible or shallow history may be missed.
 - Use a structured, robust Git output format with unambiguous boundaries, including filenames containing whitespace; treat binary entries as non-line-based and do not invent line counts. Handle deletion-only commits. Classify a rename deliberately; an unchanged rename is not a code-writing day.
 - Ignore Gitlink sides independently, without submodule traversal or synthetic line counts. Preserve ordinary sides of type changes and other files in mixed commits.
@@ -118,6 +118,8 @@ The operating system owns scheduling. A later cron entry can call `scan` at any 
 - Changes to branch ancestry, rebases, squash merges, imported forks, and cherry-picks can create new Git commit identities even where edits resemble old ones. Do not attempt universal patch-level equivalence. Document the limits and provide explicit logical-source aliasing rather than an elaborate deduplication engine. Preserve already captured historical activity after refs are rewritten or removed.
 - Missing repositories, removed paths, an empty scan, and dormancy do not erase history. Do not automatically reconcile the ledger to the set of currently reachable commits or delete previous evidence. A user-requested cleanup facility is not needed for 0.1.
 - Use SQLite uniqueness constraints and transactions for deduplication. Allow one scan at a time per ledger. Reject a second scan or an overlapping scan and export with a clear busy error. No queue, daemon or concurrent snapshot support is required.
+- Finish a source only on an explicit request, which scans it again. Persist the finished state atomically with successful completion, after all evidence, writes and declarations succeed. Otherwise leave it active and retryable. Never infer it from a missing path, a configuration change, age or an earlier success. Reject an unknown ID before opening the ledger.
+- Never read a finished source's repository or mark it incomplete. Keep its records in every export and apply declaration changes from retained evidence. No reopening in 0.1. Make no claim about upstream freshness or about whether a clone can be deleted.
 - Preserve durable schema and export compatibility. Track the schema version and use explicit migrations rather than destructive resets.
 
 ### 6.3 Content-aware language detection (0.1)
@@ -183,7 +185,7 @@ The minimal conceptual model is logical repositories/sources, qualifying commits
 
 - Keep database, local config and exports out of public Git repositories; never log sensitive data to shared CI, PRs, or external service calls.
 - Store only permitted identifiers needed to recognize already processed commits; use source aliases or redaction where repository names are sensitive. Private data stays local unless the user explicitly authorizes a particular transfer.
-- Export requires a valid, existing ledger. Rejected inputs must leave previous exports intact. Preserve initialized zero-activity ledgers. Scans migrate v1, v2 and v3 to v4 transactionally. Keep earlier methods, rule versions and unresolved volumes unknown when never recorded.
+- Export requires a valid, existing ledger. Rejected inputs must leave previous exports intact. Preserve initialized zero-activity ledgers. Scans migrate v1 to v4 ledgers to v5 transactionally, leaving every source active. Keep earlier methods, rule versions and unresolved volumes unknown when never recorded.
 - After scanning, produce a consistent SQLite snapshot using a supported backup method. Never blindly copy a database with uncheckpointed transactions. The snapshot is private and must restore independently of source repositories.
 - Also produce one sanitized, versioned JSON summary through the required Fleece schemas. Include UTC, metric definitions, rule versions, coverage limitations, the three metrics and authorship breakdowns. Include churn only for languages. Exclude project identifiers, paths, commit identifiers, personal details and source text. V1 describes the running classifier. V2 also reports historical method and version counts, known unresolved volume, unknown legacy commit count and local language metadata. V3 adds AI-assisted activity by service, model and version. No CSV, selectable scopes or export filters in 0.1.
 - Document and test a backup-and-restore procedure into a fresh location, with source repos absent; records and metrics must survive. Recommend a verified off-device copy using already available storage, under the user's control. No cloud account, upload, or purchase is required.
@@ -257,14 +259,19 @@ Model and version are both recorded, and `Assisted-by` is recognized. Both were 
 
 Status: implemented for 0.1, pending independent review. `authorAddressAliases` lists historical address strings exactly as Git stored them, such as `dev.example.test` or `dev@exa=mple.test`. Ordinary addresses stay strictly validated. Settle the list before the first real preservation scan as well.
 
+### Implemented — one branch per source and finished sources
+
+Status: implemented for 0.1, pending independent review. Sections 6.1, 6.2 and 6.6 hold the requirements. Both work locally and offline.
+
+Each source counts one branch. Ledgers from earlier versions keep the commits they recorded from all branches, so use a fresh ledger for a baseline limited to the selected branches. `auditor scan --finish SOURCE_ID` runs a final scan and, if it is complete, records the source as finished in ledger schema 5.
+
 ### Proposed — server-hosted collection
 
-Status: proposed. Replaces the all-branches, no-fetching and no-server statements above where they conflict.
+Status: proposed, and not part of 0.1. Replaces the no-fetching and no-server statements above where they conflict. It builds on the selected branch and finished sources, which are already delivered.
 
-- Auditor counts one branch in every repository, bare or not: `main`, unless the configuration names another, such as `master`. It reads `origin/main`, or plain `main` in a bare clone without `origin/main` or a repository with no remote. If the branch is missing, Auditor reports it.
 - The server keeps a clone of each repository and, on a schedule, fetches that branch into the same ref Auditor reads, then scans it. Fetching is a separate step; the scanner stays offline.
 - If a fetch fails, Auditor reports the repository as out of date and nothing is lost.
-- On leaving a job, the user does a final scan and, if it is complete, marks those repositories finished, even if they can no longer be fetched. Their measured activity stays. Before deleting a clone, the user confirms that a restored ledger backup includes the final scan and finished status, and checks the clone for anything else worth keeping, because Auditor does not preserve code.
+- On leaving a job, the user finishes those sources as above, even if they can no longer be fetched. Before deleting a clone, the user confirms that a restored ledger backup includes the final scan and finished status, and checks the clone for anything else worth keeping, because Auditor does not preserve code.
 - Employer repositories are hosted only with permission for the copy and the retained records. Credentials are read-only and used only by the fetch step.
 
 ## 9. Implementation and verification
