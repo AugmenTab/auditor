@@ -226,6 +226,10 @@ and C headers unresolved, because one rare format also claims each extension.
 library. Filenames, shebangs, modelines and the earlier syntax checks still come
 first. Recorded commits keep their earlier classification.
 
+Rule set `auditor-5` adds `.cs`, `.ex`, `.gd`, `.php`, `.pl`, `.sol` and `.vim`
+from the same source, for C#, Elixir, GDScript, PHP, Perl, Solidity and Vim
+script. Only `.vim` has a usual language. The others need matching content.
+
 Known limits:
 
 - As in Linguist, a marker inside a comment or string counts.

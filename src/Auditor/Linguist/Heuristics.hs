@@ -6,7 +6,7 @@
 module Auditor.Linguist.Heuristics (Verdict (..), disambiguate) where
 
 import qualified Data.ByteString.Char8 as B
-import Data.Char (isAlphaNum, isAscii, isDigit, toLower)
+import Data.Char (isAlpha, isAlphaNum, isAscii, isDigit, isUpper, toLower)
 import Data.List (find)
 import Data.Maybe (isJust, mapMaybe)
 
@@ -30,17 +30,24 @@ disambiguate suffix body = do
 
 table :: [(String, Rules)]
 table =
-  [ (".h", Rules [("Objective-C", objectiveC), ("C++", cpp)] (Just "C")),
+  [ (".cs", Rules [("Smalltalk", smalltalk), ("C#", cSharp)] Nothing),
+    (".ex", Rules [("Elixir", elixir), ("Euphoria", euphoria)] Nothing),
+    (".gd", Rules [("GAP", gap), ("GDScript", gdScript)] Nothing),
+    (".h", Rules [("Objective-C", objectiveC), ("C++", cpp)] (Just "C")),
     (".html", Rules [("Ecmarkup", ecmarkup)] (Just "HTML")),
     (".json", Rules [("OASv2-json", jsonApi "\"swagger\":" '2'), ("OASv3-json", jsonApi "\"openapi\":" '3')] (Just "JSON")),
     (".md", Rules [("GCC Machine Description", machineDescription)] (Just "Markdown")),
+    (".php", Rules [("Hack", B.isInfixOf "<?hh"), ("PHP", contains (leads (/= 'h')) "<?")] Nothing),
+    (".pl", Rules [("Prolog", prolog), ("Perl", perl), ("Raku", raku)] Nothing),
     (".properties", Rules [("INI", ini), ("Java Properties", javaProperties)] Nothing),
     -- Rust itself is recognized earlier, from code outside comments and strings.
     (".rs", Rules [("RenderScript", renderScript), ("XML", anyIndented (B.isPrefixOf "<?xml"))] Nothing),
+    (".sol", Rules [("Solidity", solidity), ("Gerber Image", gerber)] Nothing),
     (".sql", Rules [("PLpgSQL", plpgsql . lower), ("SQLPL", sqlpl . lower), ("PLSQL", plsql . lower), ("TSQL", tsql . lower)] (Just "SQL")),
     (".ts", Rules [("XML", contains wordEnd "<TS")] (Just "TypeScript")),
     (".tsx", Rules [("XML", anyIndented (phrase ["<?xml", "version"]) . lower)] (Just "TSX")),
     (".txt", Rules [("Adblock Filter List", adblock)] (Just "Text")),
+    (".vim", Rules [("Vim9 Script", vim9)] (Just "Vim script")),
     (".yaml", yaml),
     (".yml", yaml)
   ]
@@ -70,6 +77,9 @@ firstLine = B.takeWhile (/= '\n')
 wordStart, wordEnd :: B.ByteString -> Bool
 wordStart = any (wordCharacter . fst) . B.uncons
 wordEnd = not . wordStart
+
+leads :: (Char -> Bool) -> B.ByteString -> Bool
+leads test = any (test . fst) . B.uncons
 
 -- Every place where the text occurs, tested on what follows it.
 contains :: (B.ByteString -> Bool) -> B.ByteString -> B.ByteString -> Bool
@@ -209,6 +219,78 @@ cpp source =
         || after "#" (after "include <" standard . B.dropWhile space) line
     standard rest = let (name, end) = B.break (== '>') rest in name `elem` headers && not (B.null end)
     headers = B.words "cstdint string vector map list array bitset queue stack forward_list unordered_map unordered_set istream ostream iostream"
+
+smalltalk, cSharp :: B.ByteString -> Bool
+smalltalk = contains method "!"
+  where
+    method rest =
+      let (name, end) = B.span (\c -> wordCharacter c || space c) rest
+       in B.isSuffixOf "methodsFor" name && B.length name > B.length "methodsFor" && B.isPrefixOf ": " end
+cSharp = anyIndented (\line -> B.isPrefixOf "//" line || after "using" (spaced import_) line || after "namespace" (named . B.dropWhile space) line)
+  where
+    import_ rest =
+      let (name, end) = B.span (\c -> dotted c || space c) (B.drop 1 rest)
+       in leads (\c -> isAscii c && isUpper c) rest && not (B.null name) && B.isPrefixOf ";" end
+    named rest =
+      let (name, end) = B.span dotted rest
+       in not (B.null name) && leads (`elem` ("{;" :: String)) (B.dropWhile space end)
+    dotted c = wordCharacter c || c == '.'
+
+elixir, euphoria :: B.ByteString -> Bool
+elixir = anyIndented (\line -> any (\word -> after word (leads space) line) ["@moduledoc", "cond", "import", "quote", "unless"] || after "def" definition line)
+  where
+    definition rest = any (\word -> after word (leads (\c -> c == '(' || space c)) rest) ["exception", "impl", "macro", "module", "protocol"]
+euphoria = anyIndented (\line -> after "namespace" (leads space) line || scoped ["public"] ["include"] line || scoped ["public", "export", "global"] kinds line)
+  where
+    scoped scopes ws line = declares ws line || any (\scope -> after scope (spaced (declares ws)) line) scopes
+    declares ws line = any (\word -> after word (leads space) line) ws
+    kinds = B.words "atom constant enum function integer object procedure sequence type"
+
+gap, gdScript :: B.ByteString -> Bool
+gap source = any (`B.isInfixOf` source) ["Declare", "BindGlobal", "KeyDependentOperation"]
+gdScript source = any (`B.isInfixOf` source) (B.words "extends var const enum func class signal tool yield assert onready")
+
+prolog, perl, raku :: B.ByteString -> Bool
+prolog = anyLine (clause . B.breakSubstring ":-" . firstLine)
+  where
+    clause (before, found) = not (B.null found || B.elem '#' before)
+perl source = not (anyIndented (after "use" (spaced (after "v6" wordEnd))) source) && (containsWord (spaced pragma) "use" source || anyIndented statement source || any (call . (`B.drop` source) . (+ 1)) (B.findIndices (\c -> space c || c == '$') source))
+  where
+    pragma rest = after "strict" wordEnd rest || after "5" wordEnd (optional 'v' rest)
+    statement line =
+      after "use" (spaced (\rest -> any (\word -> after word wordEnd rest) ["constant", "overload"])) line
+        || any (\sigil -> after sigil export line) ["*", "@"]
+        || after "our" (after "@" export . B.dropWhile space) line
+        || after "package" (spaced package) line
+    export = after "EXPORT" (B.isPrefixOf "=" . B.dropWhile space)
+    package rest = any (\end -> leads (`elem` (";{" :: String)) (B.dropWhile space end) || spaced (leads isDigit . optional 'v') end) (qualified "::" rest)
+    call rest = any (after "->" (leads (\c -> isAscii c && isAlpha c || c `elem` ("_[({" :: String)))) (qualified ":" rest)
+    -- What follows a name and its further parts.
+    qualified separator rest = if leads (\c -> wordCharacter c && not (isDigit c)) rest then Just (parts separator (B.dropWhile wordCharacter rest)) else Nothing
+    parts separator rest = case B.stripPrefix separator rest of
+      Just part | wordStart part -> parts separator (B.dropWhile wordCharacter part)
+      _ -> rest
+raku = anyIndented (\line -> after "use" (spaced (after "v6" wordEnd)) line || after "module" wordEnd line || after "class" wordEnd line || after "my" (spaced (after "class" wordEnd)) line)
+
+solidity, gerber :: B.ByteString -> Bool
+solidity source = containsWord (spaced (after "solidity" wordEnd)) "pragma" source || containsWord (spaced contract) "contract" source
+  where
+    contract rest =
+      let end = B.dropWhile identifier rest
+       in leads (\c -> identifier c && not (isDigit c)) rest && (opens end || spaced (after "is" (spaced parents)) end)
+    parents rest = B.isPrefixOf "{" rest || leads identifier rest && B.elem '{' rest
+    opens = B.isPrefixOf "{" . B.dropWhile space
+    identifier c = wordCharacter c || c == '$'
+gerber = anyLine command
+  where
+    command line =
+      let (digits, end) = B.splitAt 2 (B.drop 1 line)
+       in leads (`elem` ("DGMT" :: String)) line && B.length digits == 2 && B.all isDigit digits && after "*" (leads (`elem` ("\r\n" :: String))) end
+
+vim9 :: B.ByteString -> Bool
+vim9 = anyIndented (after "vim9script" (\rest -> ended rest || spaced (after "noclear" ended) rest))
+  where
+    ended rest = let (gone, end) = B.span space rest in B.null end || B.elem '\n' gone
 
 -- SQL dialect markers, on lower-case source.
 plpgsql, sqlpl, plsql, tsql :: B.ByteString -> Bool
