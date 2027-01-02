@@ -261,10 +261,11 @@ Status: implemented for 0.1, pending independent review. `authorAddressAliases` 
 
 Status: proposed. Replaces the all-branches, no-fetching and no-server statements above where they conflict.
 
-- Auditor counts `main`, in every repository, bare or not. Older repositories that use `master` set that in the configuration.
-- The server keeps a clone of each repository, fetches `main` on a schedule, then scans it.
-- If a fetch fails, Auditor says so and nothing is lost.
-- On leaving a job, the user does a final scan and marks those repositories finished. Their history stays, and the clones can be deleted.
+- Auditor counts one branch in every repository, bare or not: `main`, unless the configuration names another, such as `master`. It reads `origin/main`, or plain `main` in a bare clone without `origin/main` or a repository with no remote. If the branch is missing, Auditor reports it.
+- The server keeps a clone of each repository and, on a schedule, fetches that branch into the same ref Auditor reads, then scans it. Fetching is a separate step; the scanner stays offline.
+- If a fetch fails, Auditor reports the repository as out of date and nothing is lost.
+- On leaving a job, the user does a final scan and, if it is complete, marks those repositories finished, even if they can no longer be fetched. Their measured activity stays. Before deleting a clone, the user confirms that a restored ledger backup includes the final scan and finished status, and checks the clone for anything else worth keeping, because Auditor does not preserve code.
+- Employer repositories are hosted only with permission for the copy and the retained records. Credentials are read-only and used only by the fetch step.
 
 ## 9. Implementation and verification
 
