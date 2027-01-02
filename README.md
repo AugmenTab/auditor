@@ -510,7 +510,7 @@ Git supplies textual line statistics for roots and ordinary changes. Auditor
 uses the historical new path and blob for additions and the old ones for
 deletions, including detected renames. Binary entries, excluded sides and
 unchanged renames contribute no lines. An exact language override wins on
-eligible paths. Otherwise `auditor-3` uses the bundled GitHub Linguist catalog
+eligible paths. Otherwise `auditor-4` uses the bundled GitHub Linguist catalog
 (see `src/Auditor/Linguist/Catalog.hs` for the pinned revision).
 
 Auditor adds **Black** (`.blk`, canonical color `#000000`) locally in
@@ -524,11 +524,20 @@ No parser or override is required.
    first-line shebang (including `#!/usr/bin/env python3` on a script without
    an extension) and Emacs or Vim modelines in the first or last five lines.
 3. For ambiguous `.m`, look for declarations such as Mercury `:- module demo.`
-   or Objective-C `@interface Demo`. A leading `fn` declaration can identify
-   Rust for ambiguous `.rs`. Rule set `auditor-3` credits that evidence to
-   syntax. Older `auditor-2` observations retain the original extension label.
+   or Objective-C `@interface Demo`. An item such as `fn`, `use` or `pub`, or
+   an attribute, can identify Rust for ambiguous `.rs`.
    These limited syntax checks mask comments and quoted strings and can
    miss valid constructs.
+4. If several languages still fit, apply Linguist's own content rules for the
+   extension to the first 50 KiB. For example, `.ts` is XML with a `<TS` tag
+   and TypeScript otherwise. The usual language counts as `extension` evidence
+   and a content match as `syntax`. Auditor covers `.h`, `.html`, `.json`,
+   `.md`, `.properties`, `.rs`, `.sql`, `.ts`, `.tsx`, `.txt`, `.yaml` and
+   `.yml`. An OpenAPI file gets Linguist's own label, such as `OASv3-yaml`.
+   Other shared extensions stay unresolved without clear hints.
+
+Rule sets before `auditor-4` left most of these unresolved. Recorded commits keep
+their earlier result, so start a fresh ledger to apply the new rules to them.
 
 Only a unique compatible result earns a language. Missing hints, unresolved
 ambiguity or conflicts leave lines unclassified when no single answer remains.

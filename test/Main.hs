@@ -132,6 +132,63 @@ smoke = do
   language "modeline narrows interpreter" "tool" (node <> "// vim: ft=typescript\n") (Just "TypeScript") Modeline
   language "commented modeline" "tool" "/* -*- mode: python -*- */" (Just "Python") Modeline
   language "commented Rust" "sample.rs" (comment "fn foo() {}\n") Nothing Unclassified
+  language "Rust item" "sample.rs" "pub struct A;\n" (Just "Rust") Syntax
+  language "modeline beats content" "sample.h" "// vim: ft=cpp\n@interface A\n" (Just "C++") Modeline
+  let usual path lang = language ("usual " ++ lang) path "plain\n" (Just lang) Extension
+      content path body lang = language ("content " ++ lang ++ " " ++ B.unpack path) path body (Just lang) Syntax
+      neither path body = language ("unresolved " ++ B.unpack path) path body Nothing Unclassified
+  usual "a.ts" "TypeScript"
+  usual "a.tsx" "TSX"
+  usual "a.html" "HTML"
+  usual "a.json" "JSON"
+  usual "a.md" "Markdown"
+  usual "a.txt" "Text"
+  usual "a.yaml" "YAML"
+  usual "a.yml" "YAML"
+  usual "a.sql" "SQL"
+  usual "a.h" "C"
+  language "empty-looking Markdown" "a.md" "\n" (Just "Markdown") Extension
+  language "generic is not a tag" "a.ts" "f<TSomething>()\n" (Just "TypeScript") Extension
+  language "Markdown mentioning a definition" "a.md" "Text\n(define_insn\n" (Just "Markdown") Extension
+  language "unversioned API key" "a.json" "{\"openapi\": true}\n" (Just "JSON") Extension
+  language "unquoted API version" "a.json" "{\"openapi\": 300}\n" (Just "JSON") Extension
+  language "unfinished API version" "a.json" "{\"openapi\":\"3.0-preview\"}\n" (Just "JSON") Extension
+  language "unquoted Swagger version" "a.json" "{\"swagger\": 200}\n" (Just "JSON") Extension
+  language "unfinished Swagger version" "a.json" "{\"swagger\":\"2.0-preview\"}\n" (Just "JSON") Extension
+  language "joined XML declaration" "a.tsx" "<?xmlversion=\"1.0\"?>\n" (Just "TSX") Extension
+  language "bracketed settings" "a.txt" "[adblocker settings]\n" (Just "Text") Extension
+  language "unfinished filter header" "a.txt" "[uBlock\n" (Just "Text") Extension
+  language "other custom element" "a.html" "<emu-player>\n" (Just "HTML") Extension
+  language "MiniYAML with a document marker" "a.yaml" "---\n\tkey: 1\n" (Just "YAML") Extension
+  content "a.ts" "<?xml version=\"1.0\"?>\n<TS version=\"2.1\">\n" "XML"
+  content "a.tsx" "  <?XML version=\"1.0\"?>\n" "XML"
+  content "a.tsx" "<?xml  version=\"1.0\"?><tileset/>\n" "XML"
+  content "a.tsx" "<?xml\t\nversion=\"1.0\"?><tileset/>\n" "XML"
+  content "a.html" "<emu-clause id=\"x\">\n" "Ecmarkup"
+  content "a.json" "{\"swagger\": \"2.0\"}\n" "OASv2-json"
+  content "a.json" "{\"openapi\":\"3.0.1\"}\n" "OASv3-json"
+  content "a.yml" "swagger: '2.0'\n" "OASv2-yaml"
+  content "a.yaml" "openapi: 3.0.1\n" "OASv3-yaml"
+  content "a.yaml" "Root:\n\tChild: 1\n" "MiniYAML"
+  content "a.md" ";; comment\n(define_insn \"x\")\n" "GCC Machine Description"
+  content "a.txt" "[Adblock Plus 2.0]\n" "Adblock Filter List"
+  content "a.txt" "[uBlock Origin 1.50; AdGuard]\n" "Adblock Filter List"
+  content "a.sql" "DO\n$$ BEGIN END $$\n" "PLpgSQL"
+  content "a.h" "#import <Foundation/Foundation.h>\n" "Objective-C"
+  content "a.h" "namespace a {\n}\n" "C++"
+  content "a.h" "# include <vector>\n" "C++"
+  content "a.h" "std::string name;\n" "C++"
+  content "a.sql" "$$ LANGUAGE  plpgsql;\n" "PLpgSQL"
+  content "a.sql" "SELECT * FROM t\nGO\n" "TSQL"
+  content "a.sql" "SELECT s.nextval FROM dual;\n" "PLSQL"
+  content "a.sql" "END!\n" "SQLPL"
+  content "a.properties" "# note\nkey=value\n" "Java Properties"
+  content "a.properties" "[part]\nkey=value\n" "INI"
+  content "a.rs" "#pragma version(1)\n" "RenderScript"
+  content "a.rs" "<?xml version=\"1.0\"?>\n" "XML"
+  neither "a.properties" "plain\n"
+  neither "a.rs" "plain\n"
+  neither "a.cls" "plain\n"
   let mode = modeOn sample "demo" Unchecked
   check
     "inclusive range"
