@@ -6,6 +6,8 @@ Load with PyYAML safe_load, preserving order. For each language emit a
 Haskell tuple of its name and the filenames, extensions, aliases and
 interpreters lists in that order, using [] for absent keys. Quote strings
 as JSON with ensure_ascii=False. Copy the revision above to catalogRevision.
+Heuristics.hs is a hand-written Haskell adaptation of selected rules from
+lib/linguist/heuristics.yml at the same commit.
 Upstream LICENSE follows.
 
 Copyright (c) 2017 GitHub, Inc.

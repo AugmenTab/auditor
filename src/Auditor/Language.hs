@@ -3,6 +3,7 @@ module Auditor.Language (Observation (..), Method (..), methodName, LocalLanguag
 import Auditor.Changes (Change (..), FileMode (..), Side (..))
 import Auditor.Config (Config, excluded, languageOverride)
 import Auditor.Linguist.Catalog (catalog, catalogRevision)
+import Auditor.Linguist.Heuristics (Verdict (..), disambiguate)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlpha, isSpace, toLower)
 import Data.Int (Int64)
@@ -15,7 +16,7 @@ import Data.Text.Encoding.Error (lenientDecode)
 import System.FilePath (takeFileName)
 
 ruleVersion :: String
-ruleVersion = "auditor-3/" ++ catalogRevision
+ruleVersion = "auditor-4/" ++ catalogRevision
 
 -- Local additions stay independent of the generated Linguist catalog.
 data LocalLanguage = LocalLanguage
@@ -94,13 +95,24 @@ detect name body = case hints of
     let narrow (possible, previous) (options, current) =
           (possible `intersect` options, if length possible == 1 then previous else current)
         (remaining, chosen) = foldl narrow (nub initial, origin) rest
-    lang <- unique remaining
-    pure (lang, chosen)
+    case unique remaining of
+      Just lang -> pure (lang, chosen)
+      Nothing -> do
+        -- Several languages still fit. Let the content rules for this
+        -- extension choose among them, never against the hints above.
+        matched <- suffix
+        verdict <- disambiguate matched body
+        case verdict of
+          Evidence lang | lang `elem` remaining -> pure (lang, Syntax)
+          Default lang | lang `elem` remaining -> pure (lang, pathMethod)
+          _ -> Nothing
   where
     suffixes = filter (isPrefixOf ".") (tails name)
-    (pathMethod, candidates) = case Map.lookup name filenames of
-      Just ls -> (Filename, ls)
-      Nothing -> (Extension, fromMaybe [] (listToMaybe (mapMaybe (`Map.lookup` extensions) suffixes)))
+    (pathMethod, suffix, candidates) = case Map.lookup name filenames of
+      Just ls -> (Filename, Nothing, ls)
+      Nothing -> case mapMaybe (\s -> (,) s <$> Map.lookup s extensions) suffixes of
+        (s, ls) : _ -> (Extension, Just s, ls)
+        [] -> (Extension, Nothing, [])
     source = B.unpack body
     lsBody = B.lines body
     edges = map B.unpack (take 5 lsBody ++ take 5 (reverse lsBody))
@@ -139,7 +151,7 @@ syntax :: [String] -> String -> [(String, Method)]
 syntax candidates source
   | "Mercury" `elem` candidates && "Objective-C" `elem` candidates =
     [("Mercury", Syntax) | any mercury code] ++ [("Objective-C", Syntax) | any objc code]
-  -- Validate the .rs extension against a function declaration because
+  -- Validate the .rs extension against an item or attribute because
   -- Linguist also lists RenderScript and XML for this suffix.
   | "Rust" `elem` candidates && length candidates > 1 = [("Rust", Syntax) | any rust code]
   | otherwise = []
@@ -156,7 +168,7 @@ syntax candidates source
       _ -> False
     rust line = case words line of
       "fn" : name : _ -> identifier name && '(' `elem` line
-      _ -> False
+      _ -> any (`isPrefixOf` line) ["use ", "mod ", "pub ", "impl ", "impl<", "macro_rules!", "#[", "#!["]
     identifier (c : _) = isAlpha c || c == '_'
     identifier [] = False
 

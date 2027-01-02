@@ -216,6 +216,22 @@ same restriction as `sqlite3_open_v2` flags for each connection. It depends on
 no compile-time or process-wide setting. `tests/uri-check.sh` runs export with
 URI filenames off, before and after SQLite is initialized.
 
+## Shared file extensions
+
+Rule set `auditor-4` settles extensions that several Linguist languages share.
+`auditor-3` left TypeScript, TSX, HTML, JSON, Markdown, YAML, SQL, plain text
+and C headers unresolved, because one rare format also claims each extension.
+`src/Auditor/Linguist/Heuristics.hs` ports the matching rules from Linguist's
+`heuristics.yml` at the catalog's pinned revision, without a regular expression
+library. Filenames, shebangs, modelines and the earlier syntax checks still come
+first. Recorded commits keep their earlier classification.
+
+Known limits:
+
+- Some patterns are simplified. SQL dialect markers are matched as plain
+  phrases, so one inside a comment or string counts, as it does in Linguist.
+- Shared extensions without a rule here, such as `.cls`, stay unresolved.
+
 ## Scan and export measurements
 
 The timings and executable sizes below compare `f0c5868` with `8646353`.
